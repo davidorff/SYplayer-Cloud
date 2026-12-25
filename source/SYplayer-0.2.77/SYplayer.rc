@@ -1,0 +1,2 @@
+#include <windows.h>
+IDI_SYPLAYER ICON "assets\\syplayer.ico"

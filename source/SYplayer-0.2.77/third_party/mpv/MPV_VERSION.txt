@@ -1,0 +1,16 @@
+Upstream release: mpv v0.42.0
+Upstream tag commit: b0841e8c4d156b8403dc1876c4cbd9011eb583f3
+Verified signed tag: https://github.com/mpv-player/mpv/tree/v0.42.0
+Client API: 2.6
+
+Windows x64 binary:
+  Project: https://github.com/zhongfly/mpv-winbuild
+  Release: 2026-11-05-3138fc8eea
+  Asset: mpv-dev-lgpl-x86_64-20261105-git-3138fc8eea.7z
+  SHA-256: 619412d7c73c583e189982ed32cf853b951e7672cef0cbd7151d02088d792469
+  Build commit: 3138fc8eea22f7898f91208bb6ea53514db29ba5
+  Build commit difference from v0.42.0: only MPV_VERSION changed from 0.42.0 to 0.42.0-UNKNOWN.
+  Runtime property is checked from the extracted DLL during build.
+  License variant: mpv LGPLv2.1+ with statically linked FFmpeg LGPLv3 according to mpv-winbuild's package documentation.
+
+The archive is pinned by SHA-256. The full public mpv API headers and upstream license/copyright notices are provided in this source tree. The binary package retains its embedded dependency notices, and the release/source links above identify the corresponding upstream source and build recipe.
