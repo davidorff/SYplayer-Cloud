@@ -91,8 +91,8 @@ jobs:
           }
           $cmakeText = Get-Content -LiteralPath $cmakeFile -Raw
           $mainText = Get-Content -LiteralPath $mainFile -Raw
-          if ($cmakeText -notmatch 'project\(SYplayer VERSION 0\.2\.90 LANGUAGES CXX\)' -or
-              $mainText -notmatch 'setApplicationVersion\("0\.2\.90"\)') {
+          if ($cmakeText -notmatch 'project\(SYplayer VERSION 0\.2\.91 LANGUAGES CXX\)' -or
+              $mainText -notmatch 'setApplicationVersion\("0\.2\.91"\)') {
             throw "The selected source tree is not SYplayer 0.2.91."
           }
           $qmake = Get-Command qmake.exe -ErrorAction Stop
