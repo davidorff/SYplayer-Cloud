@@ -15,11 +15,57 @@ static_assert(MPV_CLIENT_API_VERSION == MPV_MAKE_VERSION(2, 6), "SYplayer requir
 #include <cstring>
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include <dxgi1_2.h>
 #endif
 
 namespace {
 #ifdef Q_OS_WIN
 DLL_DIRECTORY_COOKIE g_mpvDllDirectoryCookie = nullptr;
+
+bool isPrimaryDisplayAmdAdapter() {
+    IDXGIFactory1* factory = nullptr;
+    const HRESULT factoryResult = CreateDXGIFactory1(
+        __uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory));
+    if (FAILED(factoryResult) || !factory) return false;
+
+    bool primaryDisplayIsAmd = false;
+    for (UINT adapterIndex = 0; ; ++adapterIndex) {
+        IDXGIAdapter1* adapter = nullptr;
+        const HRESULT adapterResult = factory->EnumAdapters1(adapterIndex, &adapter);
+        if (adapterResult == DXGI_ERROR_NOT_FOUND) break;
+        if (FAILED(adapterResult) || !adapter) break;
+
+        DXGI_ADAPTER_DESC1 adapterDescription{};
+        const bool isAmdHardware = SUCCEEDED(adapter->GetDesc1(&adapterDescription)) &&
+            adapterDescription.VendorId == 0x1002 &&
+            (adapterDescription.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0;
+        if (isAmdHardware) {
+            for (UINT outputIndex = 0; ; ++outputIndex) {
+                IDXGIOutput* output = nullptr;
+                const HRESULT outputResult = adapter->EnumOutputs(outputIndex, &output);
+                if (outputResult == DXGI_ERROR_NOT_FOUND) break;
+                if (FAILED(outputResult) || !output) break;
+
+                DXGI_OUTPUT_DESC outputDescription{};
+                if (SUCCEEDED(output->GetDesc(&outputDescription)) &&
+                    outputDescription.AttachedToDesktop && outputDescription.Monitor) {
+                    MONITORINFO monitorInfo{};
+                    monitorInfo.cbSize = sizeof(monitorInfo);
+                    if (GetMonitorInfoW(outputDescription.Monitor, &monitorInfo) &&
+                        (monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0) {
+                        primaryDisplayIsAmd = true;
+                    }
+                }
+                output->Release();
+                if (primaryDisplayIsAmd) break;
+            }
+        }
+        adapter->Release();
+        if (primaryDisplayIsAmd) break;
+    }
+    factory->Release();
+    return primaryDisplayIsAmd;
+}
 #endif
 // Use the official mpv 0.42.0 enum values from <mpv/client.h> directly.
 struct MpvEvent { int eventId; int error; std::uint64_t replyUserdata; void* data; };
@@ -43,6 +89,7 @@ const SyncDiagnosticProperty kSyncDiagnosticProperties[] = {
     {"stream-pos", "stream_pos_bytes", MPV_FORMAT_INT64},
     {"hwdec-current", "hwdec_current", MPV_FORMAT_STRING},
     {"hwdec-interop", "hwdec_interop", MPV_FORMAT_STRING},
+    {"current-vo", "video_output_driver", MPV_FORMAT_STRING},
     {"current-tracks/video/codec", "video_codec", MPV_FORMAT_STRING},
     {"current-tracks/video/codec-profile", "video_codec_profile", MPV_FORMAT_STRING},
     {"current-tracks/video/decoder", "video_decoder", MPV_FORMAT_STRING},
@@ -126,52 +173,106 @@ bool MpvEngine::initialize(quintptr videoWindowId, const QString& libraryPath, Q
         return false;
     }
     if (!resolve(error)) return false;
-    handle_ = create_();
-    if (!handle_) { if (error) *error = QStringLiteral("libmpv 인스턴스를 생성하지 못했습니다."); return false; }
+    const bool amdPrimaryDisplay = isPrimaryDisplayAmdAdapter();
+    const auto initializeProfile = [this, videoWindowId](
+        bool useVulkanVideo, bool forceSoftwareDecode, QString* attemptError) {
+        handle_ = create_();
+        if (!handle_) {
+            if (attemptError) *attemptError = QStringLiteral("libmpv 인스턴스를 생성하지 못했습니다.");
+            return false;
+        }
 
-    const bool optionsOk =
-        setOption("terminal", "no", error) &&
-        setOption("config", "no", error) &&
-        setOption("input-default-bindings", "no", error) &&
-        // Match mpv's normal input engine defaults. Repeat generation is owned
-        // by libmpv; Windows auto-repeat messages are not forwarded as seeks.
-        setOption("input-ar-delay", "200", error) &&
-        setOption("input-ar-rate", "40", error) &&
-        setOption("input-vo-keyboard", "no", error) &&
-        setOption("osc", "no", error) &&
-        setOption("osd-level", "0", error) &&
-        setOption("keep-open", "yes", error) &&
-        // Keep the MPV playback clock relative to the first media timestamp.
-        // Fragmented MP4 files may start at a non-zero tfdt timestamp.
-        setOption("rebase-start-time", "yes", error) &&
-        // Avoid forcing D3D11 video output resources to remain present with no media loaded.
-        // The normal GPU output path is still used when a video file is opened.
-        setOption("force-window", "no", error) &&
-        setOption("vo", "gpu", error) &&
-        setOption("gpu-context", "d3d11", error) &&
-        setOption("hwdec", "d3d11va,dxva2,auto-safe", error) &&
-        setOption("d3d11va-zero-copy", "no", error) &&
-        setOption("hwdec-extra-frames", "auto", error) &&
-        // Keep the separate decoder queue disabled: it is unnecessary for the
-        // current hardware-decoding path and can add queued frame memory.
-        setOption("vd-queue-enable", "no", error) &&
-        // Bound software-decoder worker fan-out on fallback codecs. This does
-        // not change D3D11VA decoding and keeps the 6-core desktop on 6 workers.
-        setOption("vd-lavc-threads", "6", error) &&
-        setOption("audio-client-name", "SYplayer", error) &&
-        setOption("ao", "wasapi", error) &&
-        setOption("volume", "100", error) &&
-        setOption("volume-max", "130", error) &&
-        setOption("wid", QString::number(videoWindowId), error) &&
-        setOption("cache", "yes", error) &&
-        setOption("demuxer-max-bytes", "24MiB", error) &&
-        setOption("demuxer-max-back-bytes", "8MiB", error);
-    if (!optionsOk) { terminate_(handle_); handle_ = nullptr; return false; }
-    const int rc = initialize_(handle_);
-    if (rc < 0) {
-        if (error) *error = QStringLiteral("libmpv 초기화 실패 (%1)").arg(rc);
-        terminate_(handle_); handle_ = nullptr; return false;
+        const bool commonOptionsOk =
+            setOption("terminal", "no", attemptError) &&
+            setOption("config", "no", attemptError) &&
+            setOption("input-default-bindings", "no", attemptError) &&
+            // Match mpv's normal input engine defaults. Repeat generation is owned
+            // by libmpv; Windows auto-repeat messages are not forwarded as seeks.
+            setOption("input-ar-delay", "200", attemptError) &&
+            setOption("input-ar-rate", "40", attemptError) &&
+            setOption("input-vo-keyboard", "no", attemptError) &&
+            setOption("osc", "no", attemptError) &&
+            setOption("osd-level", "0", attemptError) &&
+            setOption("keep-open", "yes", attemptError) &&
+            // Keep the MPV playback clock relative to the first media timestamp.
+            // Fragmented MP4 files may start at a non-zero tfdt timestamp.
+            setOption("rebase-start-time", "yes", attemptError) &&
+            setOption("force-window", "no", attemptError);
+
+        // The AMD H.264 D3D11VA seek/flush path has a documented stale-reference
+        // frame problem on some remuxed/open-GOP streams. Prefer the Vulkan Video
+        // decoder on the AMD adapter driving the primary display. Unsupported
+        // Vulkan codecs can still fall back to mpv's software decoder.
+        const bool videoOptionsOk = commonOptionsOk && (useVulkanVideo
+            ? (setOption("vo", "gpu-next", attemptError) &&
+               setOption("gpu-api", "vulkan", attemptError) &&
+               setOption("gpu-context", "winvk", attemptError) &&
+               setOption("hwdec", "vulkan", attemptError))
+            : (setOption("vo", "gpu", attemptError) &&
+               setOption("gpu-context", "d3d11", attemptError) &&
+               setOption("hwdec", forceSoftwareDecode
+                    ? QStringLiteral("no") : QStringLiteral("d3d11va,dxva2,auto-safe"),
+                    attemptError)));
+
+        const bool optionsOk = videoOptionsOk &&
+            setOption("d3d11va-zero-copy", "no", attemptError) &&
+            setOption("hwdec-extra-frames", "auto", attemptError) &&
+            // Keep the separate decoder queue disabled: it is unnecessary for the
+            // current hardware-decoding path and can add queued frame memory.
+            setOption("vd-queue-enable", "no", attemptError) &&
+            // Bound software-decoder worker fan-out on fallback codecs.
+            setOption("vd-lavc-threads", "6", attemptError) &&
+            setOption("audio-client-name", "SYplayer", attemptError) &&
+            setOption("ao", "wasapi", attemptError) &&
+            setOption("volume", "100", attemptError) &&
+            setOption("volume-max", "130", attemptError) &&
+            setOption("wid", QString::number(videoWindowId), attemptError) &&
+            setOption("cache", "yes", attemptError) &&
+            setOption("demuxer-max-bytes", "24MiB", attemptError) &&
+            setOption("demuxer-max-back-bytes", "8MiB", attemptError);
+
+        if (!optionsOk) {
+            terminate_(handle_);
+            handle_ = nullptr;
+            return false;
+        }
+        const int rc = initialize_(handle_);
+        if (rc < 0) {
+            if (attemptError)
+                *attemptError = QStringLiteral("libmpv 초기화 실패 (%1)").arg(rc);
+            terminate_(handle_);
+            handle_ = nullptr;
+            return false;
+        }
+        return true;
+    };
+
+    if (amdPrimaryDisplay) {
+        QString vulkanError;
+        if (initializeProfile(true, false, &vulkanError)) {
+            qInfo() << "SYplayer video route: AMD primary display / gpu-next + Vulkan Video";
+        } else {
+            qWarning() << "AMD Vulkan route unavailable; retrying with D3D11 rendering and software decode:"
+                       << vulkanError;
+            QString fallbackError;
+            if (!initializeProfile(false, true, &fallbackError)) {
+                if (error) {
+                    *error = QStringLiteral("AMD Vulkan 초기화 실패: %1; D3D11 소프트웨어 디코딩 대체 경로도 실패: %2")
+                        .arg(vulkanError, fallbackError);
+                }
+                return false;
+            }
+            qWarning() << "SYplayer video route: AMD fallback / D3D11 rendering + software decode";
+        }
+    } else {
+        QString standardError;
+        if (!initializeProfile(false, false, &standardError)) {
+            if (error) *error = standardError;
+            return false;
+        }
+        qInfo() << "SYplayer video route: existing D3D11 rendering + D3D11VA/DXVA2 decode";
     }
+
     registerSyncDiagnosticObservers();
     if (!registerKeyboardSeekBindings(error)) {
         terminate_(handle_); handle_ = nullptr; return false;
