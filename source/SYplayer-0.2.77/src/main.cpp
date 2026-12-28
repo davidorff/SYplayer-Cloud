@@ -175,7 +175,7 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     QCoreApplication::setApplicationName("SYplayer");
     QCoreApplication::setOrganizationName("SYplayer");
-    QCoreApplication::setApplicationVersion("0.2.78");
+    QCoreApplication::setApplicationVersion("0.2.79");
     QApplication::setStyle(QStyleFactory::create("Fusion"));
     QStringList addPaths;
     QString requestId;
