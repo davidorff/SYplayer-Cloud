@@ -1,0 +1,177 @@
+name: SYplayer 0.2.79 - Exact seekbar A/V sync cloud build
+
+on:
+  push:
+    branches:
+      - work/syplayer-0.2.79-single-seekbar-seek-20261228
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish the validated packages to a Draft Release"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: syplayer-cloud-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-package:
+    # Standard GitHub-hosted Windows VM only; no self-hosted runner or Actions cache. (v0.2.77 retry)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Checkout selected source branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Preflight Draft Release write permission (fail fast)
+        if: github.event_name == 'push' || inputs.publish_release == true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = "SYplayer-v0.2.79-cloud-build-$env:GITHUB_RUN_ID"
+          $title = "SYplayer 0.2.79 - GitHub-hosted Windows build $env:GITHUB_RUN_ID"
+          $notes = "Validated SYplayer 0.2.79 Windows x64 build. Source commit: $env:GITHUB_SHA. Packages are uploaded only after build/test success. No intermediate Actions Artifacts are uploaded."
+          gh api --method POST "repos/$env:GITHUB_REPOSITORY/releases" `
+            -f tag_name="$tag" `
+            -f target_commitish="$env:GITHUB_SHA" `
+            -f name="$title" `
+            -f body="$notes" `
+            -F draft=true `
+            -F prerelease=false --jq '.tag_name'
+          if ($LASTEXITCODE -ne 0) {
+            throw "Draft Release creation is blocked. Enable Actions GITHUB_TOKEN Read and write permissions, then rerun."
+          }
+          "SYPLAYER_RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Set up Python 3.13.17
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13.17"
+          architecture: x64
+
+      - name: Configure MSVC 2022 x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Qt 6.8.3 without GitHub cache
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          cache: false
+
+      - name: Prepare ephemeral cloud paths and verify source version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = Join-Path $env:RUNNER_TEMP "SYplayer-0.2.79-cloud"
+          $build = Join-Path $root "build"
+          $output = Join-Path $root "output"
+          $logs = Join-Path $root "logs"
+          $tools = Join-Path $root "tools"
+          foreach ($path in @($root,$build,$output,$logs,$tools)) {
+            New-Item -ItemType Directory -Force -Path $path | Out-Null
+          }
+          $source = Join-Path $env:GITHUB_WORKSPACE "source\SYplayer-0.2.77"
+          $cmakeFile = Join-Path $source "CMakeLists.txt"
+          $mainFile = Join-Path $source "src\main.cpp"
+          if (!(Test-Path -LiteralPath $cmakeFile) -or !(Test-Path -LiteralPath $mainFile)) {
+            throw "SYplayer source baseline is incomplete: $source"
+          }
+          $cmakeText = Get-Content -LiteralPath $cmakeFile -Raw
+          $mainText = Get-Content -LiteralPath $mainFile -Raw
+          if ($cmakeText -notmatch 'project\(SYplayer VERSION 0\.2\.78 LANGUAGES CXX\)' -or
+              $mainText -notmatch 'setApplicationVersion\("0\.2\.78"\)') {
+            throw "The selected source tree is not SYplayer 0.2.77."
+          }
+          $qmake = Get-Command qmake.exe -ErrorAction Stop
+          $qtRoot = Split-Path (Split-Path $qmake.Source -Parent) -Parent
+          foreach ($relative in @(
+            "bin\windeployqt.exe",
+            "lib\cmake\Qt6\Qt6Config.cmake",
+            "plugins\platforms\qwindows.dll"
+          )) {
+            if (!(Test-Path -LiteralPath (Join-Path $qtRoot $relative))) {
+              throw "Qt 6.8.3 required file missing: $relative"
+            }
+          }
+          "SYPLAYER_CLOUD_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SYPLAYER_SHARED_BUILD_ROOT=$build" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SYPLAYER_OUTPUT_ROOT=$output" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SYPLAYER_LOGS_ROOT=$logs" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SYPLAYER_TOOLS_ROOT=$tools" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "QT_ROOT_DIR=$qtRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SYPLAYER_SOURCE_SHA=$env:GITHUB_SHA" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "SOURCE_ROOT=$source"
+          Write-Host "QT_ROOT=$qtRoot"
+          Write-Host "RUNNER_TEMP=$env:RUNNER_TEMP"
+          Write-Host "SYPLAYER_CLOUD_PREFLIGHT=PASS"
+
+      - name: Run source-contract tests, MSVC build, packaging and SHA-256 checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $sourceRoot = Join-Path $env:GITHUB_WORKSPACE "source\SYplayer-0.2.77"
+          $buildScript = Join-Path $env:GITHUB_WORKSPACE "scripts\build-syplayer-shared.ps1"
+          if (!(Test-Path -LiteralPath $buildScript)) { throw "Build script missing: $buildScript" }
+          $parameters = @{
+            SourceRoot = $sourceRoot
+            SharedBuildRoot = $env:SYPLAYER_SHARED_BUILD_ROOT
+            OutputRoot = $env:SYPLAYER_OUTPUT_ROOT
+            LogsRoot = $env:SYPLAYER_LOGS_ROOT
+            ToolsRoot = $env:SYPLAYER_TOOLS_ROOT
+            RunId = $env:GITHUB_RUN_ID
+            CommitSha = $env:GITHUB_SHA
+            BranchName = $env:GITHUB_REF_NAME
+          }
+          & $buildScript @parameters
+          if ($LASTEXITCODE -ne 0) { throw "SYplayer 0.2.79 cloud build failed: $LASTEXITCODE" }
+          $expected = @(
+            "SYplayer_0.2.79_Qt_Source.zip",
+            "SYplayer_0.2.79_win-x64_Qt_portable.zip",
+            "BUILD-REPORT.txt",
+            "SHA256.txt"
+          )
+          foreach ($name in $expected) {
+            $path = Join-Path $env:SYPLAYER_OUTPUT_ROOT $name
+            if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Expected cloud build output is missing: $name" }
+          }
+
+      # Publish validated final packages only after an explicit manual Draft Release request.
+      # Manual dispatch defaults to Draft Release publication; set publish_release=false to skip publishing.
+      # Do not upload intermediate Actions Artifacts; publish only final packages to the Draft Release.
+      # do not upload intermediate Actions Artifacts for this release build.
+      - name: Publish final packages to the Draft Release
+        if: success() && (github.event_name == 'push' || inputs.publish_release == true)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $output = $env:SYPLAYER_OUTPUT_ROOT
+          $files = @(
+            (Join-Path $output "SYplayer_0.2.79_Qt_Source.zip"),
+            (Join-Path $output "SYplayer_0.2.79_win-x64_Qt_portable.zip"),
+            (Join-Path $output "BUILD-REPORT.txt"),
+            (Join-Path $output "SHA256.txt")
+          )
+          foreach ($file in $files) {
+            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Release asset missing: $file" }
+          }
+          $tag = $env:SYPLAYER_RELEASE_TAG
+          if ([string]::IsNullOrWhiteSpace($tag)) { throw "Draft Release preflight did not provide a tag." }
+          gh release upload $tag @files --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Could not upload SYplayer 0.2.79 release assets." }
+          gh release view $tag --json url,assets,isPrerelease
+          if ($LASTEXITCODE -ne 0) { throw "Could not verify SYplayer 0.2.79 Draft Release." }
