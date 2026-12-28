@@ -1,9 +1,9 @@
-name: SYplayer 0.2.84 - AMD H.264 Vulkan Video seek recovery cloud build
+name: SYplayer 0.2.85 - AMD Vulkan renderer software-decode isolation cloud build
 
 on:
   push:
     branches:
-      - work/syplayer-0.2.84-amd-h264-vulkan-seek-20261228
+      - work/syplayer-0.2.85-amd-vulkan-render-software-decode-isolation-20261228
   workflow_dispatch:
     inputs:
       publish_release:
@@ -37,9 +37,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = "Stop"
-          $tag = "SYplayer-v0.2.84-cloud-build-$env:GITHUB_RUN_ID"
-          $title = "SYplayer 0.2.84 - GitHub-hosted Windows build $env:GITHUB_RUN_ID"
-          $notes = "Validated SYplayer 0.2.84 Windows x64 build. Source commit: $env:GITHUB_SHA. Packages are uploaded only after build/test success. No intermediate Actions Artifacts are uploaded."
+          $tag = "SYplayer-v0.2.85-cloud-build-$env:GITHUB_RUN_ID"
+          $title = "SYplayer 0.2.85 - GitHub-hosted Windows build $env:GITHUB_RUN_ID"
+          $notes = "Validated SYplayer 0.2.85 Windows x64 build. Source commit: $env:GITHUB_SHA. Packages are uploaded only after build/test success. No intermediate Actions Artifacts are uploaded."
           gh api --method POST "repos/$env:GITHUB_REPOSITORY/releases" `
             -f tag_name="$tag" `
             -f target_commitish="$env:GITHUB_SHA" `
@@ -75,7 +75,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $root = Join-Path $env:RUNNER_TEMP "SYplayer-0.2.84-cloud"
+          $root = Join-Path $env:RUNNER_TEMP "SYplayer-0.2.85-cloud"
           $build = Join-Path $root "build"
           $output = Join-Path $root "output"
           $logs = Join-Path $root "logs"
@@ -91,9 +91,9 @@ jobs:
           }
           $cmakeText = Get-Content -LiteralPath $cmakeFile -Raw
           $mainText = Get-Content -LiteralPath $mainFile -Raw
-          if ($cmakeText -notmatch 'project\(SYplayer VERSION 0\.2\.84 LANGUAGES CXX\)' -or
-              $mainText -notmatch 'setApplicationVersion\("0\.2\.84"\)') {
-            throw "The selected source tree is not SYplayer 0.2.84."
+          if ($cmakeText -notmatch 'project\(SYplayer VERSION 0\.2\.85 LANGUAGES CXX\)' -or
+              $mainText -notmatch 'setApplicationVersion\("0\.2\.85"\)') {
+            throw "The selected source tree is not SYplayer 0.2.85."
           }
           $qmake = Get-Command qmake.exe -ErrorAction Stop
           $qtRoot = Split-Path (Split-Path $qmake.Source -Parent) -Parent
@@ -136,10 +136,10 @@ jobs:
             BranchName = $env:GITHUB_REF_NAME
           }
           & $buildScript @parameters
-          if ($LASTEXITCODE -ne 0) { throw "SYplayer 0.2.84 cloud build failed: $LASTEXITCODE" }
+          if ($LASTEXITCODE -ne 0) { throw "SYplayer 0.2.85 cloud build failed: $LASTEXITCODE" }
           $expected = @(
-            "SYplayer_0.2.84_Qt_Source.zip",
-            "SYplayer_0.2.84_win-x64_Qt_portable.zip",
+            "SYplayer_0.2.85_Qt_Source.zip",
+            "SYplayer_0.2.85_win-x64_Qt_portable.zip",
             "BUILD-REPORT.txt",
             "SHA256.txt"
           )
@@ -161,8 +161,8 @@ jobs:
           $ErrorActionPreference = "Stop"
           $output = $env:SYPLAYER_OUTPUT_ROOT
           $files = @(
-            (Join-Path $output "SYplayer_0.2.84_Qt_Source.zip"),
-            (Join-Path $output "SYplayer_0.2.84_win-x64_Qt_portable.zip"),
+            (Join-Path $output "SYplayer_0.2.85_Qt_Source.zip"),
+            (Join-Path $output "SYplayer_0.2.85_win-x64_Qt_portable.zip"),
             (Join-Path $output "BUILD-REPORT.txt"),
             (Join-Path $output "SHA256.txt")
           )
@@ -172,6 +172,6 @@ jobs:
           $tag = $env:SYPLAYER_RELEASE_TAG
           if ([string]::IsNullOrWhiteSpace($tag)) { throw "Draft Release preflight did not provide a tag." }
           gh release upload $tag @files --clobber
-          if ($LASTEXITCODE -ne 0) { throw "Could not upload SYplayer 0.2.84 release assets." }
+          if ($LASTEXITCODE -ne 0) { throw "Could not upload SYplayer 0.2.85 release assets." }
           gh release view $tag --json url,assets,isPrerelease
-          if ($LASTEXITCODE -ne 0) { throw "Could not verify SYplayer 0.2.84 Draft Release." }
+          if ($LASTEXITCODE -ne 0) { throw "Could not verify SYplayer 0.2.85 Draft Release." }
