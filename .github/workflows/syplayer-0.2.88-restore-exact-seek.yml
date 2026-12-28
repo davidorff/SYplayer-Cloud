@@ -1,9 +1,9 @@
-name: SYplayer 0.2.88 - AMD D3D11 keyframe-seek isolation cloud build
+name: SYplayer 0.2.88 - restore exact mouse seeking cloud build
 
 on:
   push:
     branches:
-      - work/syplayer-0.2.88-amd-d3d11-keyframe-seek-isolation-20261228
+      - work/syplayer-0.2.88-restore-exact-mouse-seek-20261228
   workflow_dispatch:
     inputs:
       publish_release:
