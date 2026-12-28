@@ -10,7 +10,7 @@ SYplayer **0.2.77** Windows x64 source and standard GitHub-hosted build environm
 - Previous source archives, caches, patch payloads, and historical workflows are not imported.
 
 ## Current diagnostic candidate
-- 0.2.86: AMD primary-display D3D11 renderer + software-decode isolation branch `work/syplayer-0.2.86-amd-d3d11-renderer-software-decode-20261228`.
+- 0.2.87: AMD D3D11 renderer + keyframe-seek isolation branch `work/syplayer-0.2.87-amd-d3d11-keyframe-seek-isolation-20261228`.
 - Built on GitHub-hosted Windows runners only. Desktop seeking, visible frame presentation and audible output still require user-device verification.
 
 ## Cloud build
