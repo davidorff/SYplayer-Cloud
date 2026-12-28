@@ -1,9 +1,9 @@
-name: SYplayer 0.2.91 - fragmented MP4 SIDX/keyframe diagnostics cloud build
+name: SYplayer 0.2.91 - fragmented MP4 seek cache diagnostics cloud build
 
 on:
   push:
     branches:
-      - work/syplayer-0.2.91-sidx-keyframe-diagnostics-20261228
+      - work/syplayer-0.2.91-seek-cache-observation-20261228
   workflow_dispatch:
     inputs:
       publish_release:
