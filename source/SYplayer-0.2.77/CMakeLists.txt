@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(SYplayer VERSION 0.2.88 LANGUAGES CXX)
+project(SYplayer VERSION 0.2.89 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
