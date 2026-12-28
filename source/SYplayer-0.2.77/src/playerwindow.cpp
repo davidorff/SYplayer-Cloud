@@ -655,6 +655,19 @@ PlayerWindow::PlayerWindow(QWidget* parent, const QString& settingsFilePath) : Q
         saveSettings();
     });
     connect(&mpv_, &MpvEngine::playbackEnded, this, &PlayerWindow::handlePlaybackEnded);
+    connect(&mpv_, &MpvEngine::seekStarted, this, [this] {
+        if (seekSyncDiagnosticSamplesRemaining_ <= 0 ||
+            seekSyncDiagnosticTarget_ < 0.0 || currentPath_.isEmpty()) return;
+        const qint64 sinceCommitMs = seekCommitDiagnosticClock_.isValid()
+            ? seekCommitDiagnosticClock_.elapsed() : -1;
+        logPlaybackTimelineDiagnostic(QStringLiteral("seekbar_demuxer_seek_started"), currentPath_, {
+            {QStringLiteral("seek_sequence"), static_cast<double>(seekDiagnosticSequence_)},
+            {QStringLiteral("target_sec"), seekSyncDiagnosticTarget_},
+            {QStringLiteral("since_commit_ms"), sinceCommitMs},
+            {QStringLiteral("mpv_sync"), mpv_.syncDiagnosticSnapshot()},
+            {QStringLiteral("note"), QStringLiteral("MPV_EVENT_SEEK observed; cache state and seekable ranges are diagnostic snapshots, not proof of output presentation")}
+        });
+    });
     connect(&mpv_, &MpvEngine::playbackRestarted, this, [this] {
         const QJsonObject diagnosticSnapshot = mpv_.syncDiagnosticSnapshot();
         // time_pos_sec is normalized to the player timeline; preserve the raw

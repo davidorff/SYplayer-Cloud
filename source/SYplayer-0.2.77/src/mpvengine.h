@@ -58,6 +58,7 @@ signals:
     void playbackEnded();
     void fileLoaded();
     void playbackRestarted();
+    void seekStarted();
 private:
     using CreateFn = void* (*)();
     using InitializeFn = int (*)(void*);

@@ -6,6 +6,7 @@ static_assert(MPV_CLIENT_API_VERSION == MPV_MAKE_VERSION(2, 6), "SYplayer requir
 #include <QCoreApplication>
 #include <QTimer>
 #include <QDebug>
+#include <QJsonArray>
 #include <algorithm>
 #include <vector>
 #include <cstddef>
@@ -13,6 +14,7 @@ static_assert(MPV_CLIENT_API_VERSION == MPV_MAKE_VERSION(2, 6), "SYplayer requir
 #include <cmath>
 #include <limits>
 #include <cstring>
+#include <functional>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <dxgi1_2.h>
@@ -82,11 +84,15 @@ const SyncDiagnosticProperty kSyncDiagnosticProperties[] = {
     {"demuxer-cache-duration", "demuxer_cache_duration_sec", MPV_FORMAT_DOUBLE},
     {"demuxer-cache-time", "demuxer_cache_time_sec", MPV_FORMAT_DOUBLE},
     {"estimated-vf-fps", "estimated_video_fps", MPV_FORMAT_DOUBLE},
+    {"estimated-frame-number", "estimated_frame_number", MPV_FORMAT_INT64},
+    {"current-demuxer", "demuxer_name", MPV_FORMAT_STRING},
     {"current-tracks/video/demux-fps", "video_track_demux_fps", MPV_FORMAT_DOUBLE},
     {"decoder-frame-drop-count", "decoder_frame_drop_count", MPV_FORMAT_INT64},
     {"frame-drop-count", "vo_frame_drop_count", MPV_FORMAT_INT64},
     {"vo-delayed-frame-count", "vo_delayed_frame_count", MPV_FORMAT_INT64},
     {"stream-pos", "stream_pos_bytes", MPV_FORMAT_INT64},
+    {"stream-end", "stream_end_bytes", MPV_FORMAT_INT64},
+    {"demuxer-cache-state", "demuxer_cache_state", MPV_FORMAT_NODE},
     {"hwdec-current", "hwdec_current", MPV_FORMAT_STRING},
     {"hwdec-interop", "hwdec_interop", MPV_FORMAT_STRING},
     {"current-vo", "video_output_driver", MPV_FORMAT_STRING},
@@ -707,9 +713,61 @@ void MpvEngine::updateSyncDiagnosticProperty(const char* propertyName, int forma
             case MPV_FORMAT_FLAG:
                 value = QJsonValue(*static_cast<int*>(data) != 0);
                 break;
-            case MPV_FORMAT_STRING: {
+            case MPV_FORMAT_STRING:
+            case MPV_FORMAT_OSD_STRING: {
                 const char* text = *static_cast<char**>(data);
                 if (text) value = QJsonValue(QString::fromUtf8(text));
+                break;
+            }
+            case MPV_FORMAT_NODE: {
+                // Copy the small demuxer-cache-state node tree while the MPV event
+                // data is valid. This exposes real seekable ranges without querying
+                // libmpv synchronously from the GUI thread.
+                std::function<QJsonValue(const Node&, int)> convertNode;
+                convertNode = [&convertNode](const Node& node, int depth) -> QJsonValue {
+                    if (depth > 8) return QJsonValue(QJsonValue::Null);
+                    switch (node.format) {
+                    case MPV_FORMAT_STRING:
+                    case MPV_FORMAT_OSD_STRING:
+                        return node.u.string
+                            ? QJsonValue(QString::fromUtf8(node.u.string))
+                            : QJsonValue(QJsonValue::Null);
+                    case MPV_FORMAT_FLAG:
+                        return QJsonValue(node.u.flag != 0);
+                    case MPV_FORMAT_INT64:
+                        return QJsonValue(static_cast<double>(node.u.int64));
+                    case MPV_FORMAT_DOUBLE:
+                        return std::isfinite(node.u.real)
+                            ? QJsonValue(node.u.real)
+                            : QJsonValue(QJsonValue::Null);
+                    case MPV_FORMAT_NODE_ARRAY: {
+                        if (!node.u.list || node.u.list->num < 0 || node.u.list->num > 512)
+                            return QJsonValue(QJsonValue::Null);
+                        QJsonArray array;
+                        for (int i = 0; i < node.u.list->num; ++i)
+                            array.append(convertNode(node.u.list->values[i], depth + 1));
+                        return array;
+                    }
+                    case MPV_FORMAT_NODE_MAP: {
+                        if (!node.u.list || node.u.list->num < 0 || node.u.list->num > 512 ||
+                            !node.u.list->keys || !node.u.list->values)
+                            return QJsonValue(QJsonValue::Null);
+                        QJsonObject object;
+                        for (int i = 0; i < node.u.list->num; ++i) {
+                            const char* key = node.u.list->keys[i];
+                            if (key && *key)
+                                object.insert(QString::fromUtf8(key),
+                                              convertNode(node.u.list->values[i], depth + 1));
+                        }
+                        return object;
+                    }
+                    default:
+                        return QJsonValue(QJsonValue::Null);
+                    }
+                };
+                value = data
+                    ? convertNode(*static_cast<const Node*>(data), 0)
+                    : QJsonValue(QJsonValue::Null);
                 break;
             }
             default:
@@ -839,6 +897,8 @@ void MpvEngine::pollEvents() {
         } else if (event->eventId == MPV_EVENT_PROPERTY_CHANGE && event->data) {
             const auto* property = static_cast<const mpv_event_property*>(event->data);
             updateSyncDiagnosticProperty(property->name, static_cast<int>(property->format), property->data);
+        } else if (event->eventId == MPV_EVENT_SEEK) {
+            emit seekStarted();
         } else if (event->eventId == MPV_EVENT_PLAYBACK_RESTART) {
             emit playbackRestarted();
         } else if (event->eventId == MPV_EVENT_END_FILE && event->data) {
