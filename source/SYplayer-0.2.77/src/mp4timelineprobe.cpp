@@ -130,8 +130,8 @@ struct TrackInfo {
     int timestampResetCount = 0;
     quint32 defaultSampleFlags = 0;
     bool hasDefaultSampleFlags = false;
-    quint64 videoSampleCount = 0;
-    quint64 videoSampleFlagsKnownCount = 0;
+    quint64 videoSampleCountFirstEpoch = 0;
+    quint64 videoSampleFlagsKnownCountFirstEpoch = 0;
     QVector<double> videoSyncPresentationTimes;
 };
 
@@ -354,7 +354,10 @@ void parseTrackFragment(const QByteArray& moof, const MemoryBox& traf,
                 duration = readU32(moof, sampleCursor);
                 sampleCursor += 4;
             }
-            if (flags & 0x000200) sampleCursor += 4; // sample_size
+            if (flags & 0x000200) {
+                if (sampleCursor > trun.end - 4) break;
+                sampleCursor += 4; // sample_size
+            }
             quint32 sampleFlags = 0;
             bool sampleFlagsKnown = false;
             if (flags & 0x000400) {
@@ -387,9 +390,9 @@ void parseTrackFragment(const QByteArray& moof, const MemoryBox& traf,
             recordSample(&trackIt.value(), decodeTime, compositionOffset, duration,
                          includeInStartEpoch);
             if (trackIt->handler == QByteArrayLiteral("vide") && includeInStartEpoch) {
-                ++trackIt->videoSampleCount;
+                ++trackIt->videoSampleCountFirstEpoch;
                 if (sampleFlagsKnown) {
-                    ++trackIt->videoSampleFlagsKnownCount;
+                    ++trackIt->videoSampleFlagsKnownCountFirstEpoch;
                     const bool isNonSync = (sampleFlags & 0x00010000u) != 0;
                     const quint32 sampleDependsOn = (sampleFlags >> 24) & 0x3u;
                     if (!isNonSync && sampleDependsOn != 1u) {
@@ -575,11 +578,11 @@ FragmentedMp4TimelineInfo probeFragmentedMp4Timeline(const QString& path) {
         }
         result.timestampResetCount += track.timestampResetCount;
         if (track.handler == QByteArrayLiteral("vide")) {
-            result.videoSampleCount += track.videoSampleCount;
-            result.videoSampleFlagsKnownCount += track.videoSampleFlagsKnownCount;
+            result.videoSampleCountFirstEpoch += track.videoSampleCountFirstEpoch;
+            result.videoSampleFlagsKnownCountFirstEpoch += track.videoSampleFlagsKnownCountFirstEpoch;
             QVector<double> syncTimes = track.videoSyncPresentationTimes;
             std::sort(syncTimes.begin(), syncTimes.end());
-            result.videoSyncSampleCount += static_cast<quint64>(syncTimes.size());
+            result.videoSyncSampleCountFirstEpoch += static_cast<quint64>(syncTimes.size());
             for (int index = 1; index < syncTimes.size(); ++index) {
                 const double gap = syncTimes.at(index) - syncTimes.at(index - 1);
                 if (std::isfinite(gap) && gap > result.maxVideoSyncGapSeconds)
