@@ -33,14 +33,14 @@ assert "videoSyncPresentationTimes" in probe
 assert "std::sort(syncTimes.begin(), syncTimes.end())" in probe
 for field in (
     "sidxBoxCount", "sidxReferenceCount", "sidxIndirectReferenceCount",
-    "videoSampleCount", "videoSampleFlagsKnownCount", "videoSyncSampleCount",
+    "videoSampleCountFirstEpoch", "videoSampleFlagsKnownCountFirstEpoch", "videoSyncSampleCountFirstEpoch",
     "maxVideoSyncGapSeconds"
 ):
     assert field in probe_header
 for field in (
     "sidx_box_count", "sidx_reference_count", "sidx_indirect_reference_count",
-    "video_sample_count", "video_sample_flags_known_count",
-    "video_sync_sample_count", "max_video_sync_gap_sec"
+    "video_sample_count_first_epoch", "video_sample_flags_known_count_first_epoch",
+    "video_sync_sample_count_first_epoch", "max_video_sync_gap_first_epoch_sec"
 ):
     assert f'QStringLiteral("{field}")' in player
 
