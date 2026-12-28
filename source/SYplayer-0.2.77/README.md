@@ -1,4 +1,4 @@
-# SYplayer 0.2.71
+# SYplayer 0.2.88
 
 Windows x64 media player using Qt 6 and the pinned LGPL libmpv 0.42.0 runtime.
 
@@ -41,3 +41,10 @@ See `BUILD_STATUS.md` and `third_party/mpv/README-LGPL.md`.
 - Keep `video-sync=desync` for non-zero offsets so video playback timing remains independent of the audio correction.
 - After a hotkey adjustment or reset, perform an exact seek to the current video timestamp. This restarts audio synchronization using the new offset without intentionally advancing or rewinding the video timeline.
 - Retain per-file offsets, Shift shortcuts, OSD and the 0.2.71 video-clock isolation behavior.
+
+
+## 0.2.88 mouse seek recovery
+- Restores the mouse seek bar to the established `seekAbsolute()` path, which sends MPV an absolute exact seek.
+- Reverts the 0.2.87 `absolute+keyframes` mouse-seek experiment. On the tested fragmented MP4, 0.2.87 reported a transient target position but returned to playback near the file start in subsequent samples.
+- Keeps the AMD D3D11 renderer, AMD software-decoding policy, WASAPI audio, timestamp-offset correction, and cache settings unchanged.
+- The faster keyframe-only mode is not used for mouse seek. Exact seeking may retain the longer seek delay observed in 0.2.86; this release prioritizes correct target navigation.
