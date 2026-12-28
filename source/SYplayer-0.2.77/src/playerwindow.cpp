@@ -1556,11 +1556,10 @@ void PlayerWindow::seekReleased(){
         resumePositionReady_ = false;
         resumeSeekGuardTarget_ = -1.0;
 
-        // Use the existing absolute keyframe-seek helper when no positive
-        // audio offset is required. MPV documents exact seeks as slower; this
-        // isolates precise-seek overhead after renderer changes did not affect
-        // the observed delay. The helper preserves exact seeking for positive
-        // audio-delay playback where demuxer pre-roll is required.
+        // Keep the proven precise absolute seek for mouse seeking.
+        // The 0.2.87 keyframe-only route on this fragmented MP4 source emitted
+        // a transient target position, then resumed playback near the file
+        // start. Do not use absolute+keyframes for the seek bar.
         seekSyncDiagnosticTimer_.stop();
         seekSyncDiagnosticSampleIndex_ = 0;
         seekSyncDiagnosticSamplesRemaining_ = 40;
@@ -1576,8 +1575,7 @@ void PlayerWindow::seekReleased(){
         seekCommitDiagnosticClock_.restart();
         logPlaybackTimelineDiagnostic(QStringLiteral("seekbar_commit"), currentPath_, {
             {QStringLiteral("seek_type"), wasDragged ? QStringLiteral("drag") : QStringLiteral("click")},
-            {QStringLiteral("seek_mode"), mpv_.audioDelay() > 0.000001
-                ? QStringLiteral("absolute+exact") : QStringLiteral("absolute+keyframes")},
+            {QStringLiteral("seek_mode"), QStringLiteral("absolute+exact")},
             {QStringLiteral("target_sec"), target},
             {QStringLiteral("position_before_sec"), positionBefore},
             {QStringLiteral("audio_delay_sec"), mpv_.audioDelay()},
@@ -1591,7 +1589,7 @@ void PlayerWindow::seekReleased(){
         seekSyncDiagnosticTimer_.start();
         QElapsedTimer seekCommandClock;
         seekCommandClock.start();
-        mpv_.seekAbsoluteKeyframes(target);
+        mpv_.seekAbsolute(target);
         logPlaybackTimelineDiagnostic(QStringLiteral("seekbar_command_return"), currentPath_, {
             {QStringLiteral("seek_sequence"), static_cast<double>(seekDiagnosticSequence_)},
             {QStringLiteral("command_call_ms"), seekCommandClock.elapsed()},
