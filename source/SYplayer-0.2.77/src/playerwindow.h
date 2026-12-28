@@ -149,6 +149,7 @@ private:
     PlayerNativeMouseFilter* nativeMouseFilter_ = nullptr;
     QTimer refreshTimer_;
     QTimer mpvEventTimer_;
+    QTimer seekSyncDiagnosticTimer_;
     QTimer osdTimer_;
     QTimer seekCoalesceTimer_;
     QTimer controlsTimer_;
@@ -173,6 +174,11 @@ private:
     double seekCommitDiagnosticTarget_ = -1.0;
     int seekPreviewMoveCount_ = 0;
     bool seekCommitDiagnosticPending_ = false;
+    quint64 seekDiagnosticSequence_ = 0;
+    int seekSyncDiagnosticSampleIndex_ = 0;
+    int seekSyncDiagnosticSamplesRemaining_ = 0;
+    qint64 seekSyncDiagnosticRestartElapsedMs_ = -1;
+    QString seekSyncDiagnosticPath_;
     bool lastNavigationWasNext_ = true;
     bool firstPlaybackRestartLogged_ = false;
     QString webmDurationProbePath_;

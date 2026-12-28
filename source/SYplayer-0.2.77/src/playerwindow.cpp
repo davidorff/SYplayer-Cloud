@@ -658,16 +658,23 @@ PlayerWindow::PlayerWindow(QWidget* parent, const QString& settingsFilePath) : Q
     connect(&mpv_, &MpvEngine::playbackRestarted, this, [this] {
         if (seekCommitDiagnosticPending_) {
             const double actualPosition = mpv_.timePosition();
+            seekSyncDiagnosticTimer_.stop();
+            seekSyncDiagnosticSampleIndex_ = 0;
+            seekSyncDiagnosticSamplesRemaining_ = 80;
+            seekSyncDiagnosticRestartElapsedMs_ = seekCommitDiagnosticClock_.isValid()
+                ? seekCommitDiagnosticClock_.elapsed() : -1;
             logPlaybackTimelineDiagnostic(QStringLiteral("seekbar_playback_restart"), currentPath_, {
+                {QStringLiteral("seek_sequence"), static_cast<double>(seekDiagnosticSequence_)},
                 {QStringLiteral("target_sec"), seekCommitDiagnosticTarget_},
                 {QStringLiteral("actual_position_sec"), actualPosition},
                 {QStringLiteral("position_error_sec"), actualPosition - seekCommitDiagnosticTarget_},
-                {QStringLiteral("commit_to_restart_ms"), seekCommitDiagnosticClock_.isValid()
-                    ? qint64(seekCommitDiagnosticClock_.elapsed()) : qint64(-1)},
+                {QStringLiteral("commit_to_restart_ms"), seekSyncDiagnosticRestartElapsedMs_},
+                {QStringLiteral("mpv_sync"), mpv_.syncDiagnosticSnapshot()},
                 {QStringLiteral("note"), QStringLiteral("MPV playback-restart event; not proof of compositor-presented frame")}
             });
             seekCommitDiagnosticPending_ = false;
             seekCommitDiagnosticTarget_ = -1.0;
+            seekSyncDiagnosticTimer_.start();
         }
         if (!firstPlaybackRestartLogged_ && mpvFileReady_) {
             firstPlaybackRestartLogged_ = true;
@@ -769,6 +776,32 @@ PlayerWindow::PlayerWindow(QWidget* parent, const QString& settingsFilePath) : Q
     connect(&mpvEventTimer_, &QTimer::timeout, this, [this] {
         if (mpv_.isReady()) mpv_.pollEvents();
     });
+    seekSyncDiagnosticTimer_.setTimerType(Qt::PreciseTimer);
+    seekSyncDiagnosticTimer_.setInterval(100);
+    connect(&seekSyncDiagnosticTimer_, &QTimer::timeout, this, [this] {
+        if (seekSyncDiagnosticSamplesRemaining_ <= 0 || !mpv_.isReady() ||
+            currentPath_.isEmpty() || currentPath_ != seekSyncDiagnosticPath_) {
+            seekSyncDiagnosticTimer_.stop();
+            seekSyncDiagnosticSamplesRemaining_ = 0;
+            return;
+        }
+        ++seekSyncDiagnosticSampleIndex_;
+        const qint64 sinceCommitMs = seekCommitDiagnosticClock_.isValid()
+            ? seekCommitDiagnosticClock_.elapsed() : -1;
+        const qint64 sinceRestartMs = sinceCommitMs >= 0 && seekSyncDiagnosticRestartElapsedMs_ >= 0
+            ? sinceCommitMs - seekSyncDiagnosticRestartElapsedMs_ : -1;
+        logPlaybackTimelineDiagnostic(QStringLiteral("seekbar_sync_sample"), currentPath_, {
+            {QStringLiteral("seek_sequence"), static_cast<double>(seekDiagnosticSequence_)},
+            {QStringLiteral("sample_index"), seekSyncDiagnosticSampleIndex_},
+            {QStringLiteral("since_commit_ms"), sinceCommitMs},
+            {QStringLiteral("since_restart_ms"), sinceRestartMs},
+            {QStringLiteral("mpv_sync"), mpv_.syncDiagnosticSnapshot()}
+        });
+        --seekSyncDiagnosticSamplesRemaining_;
+        if (seekSyncDiagnosticSamplesRemaining_ <= 0)
+            seekSyncDiagnosticTimer_.stop();
+    });
+
     connect(&osdTimer_, &QTimer::timeout, this, [this] {
         seekOsdAwaitingActual_ = false;
         if (osd_) osd_->hide();
@@ -1464,6 +1497,10 @@ void PlayerWindow::seekReleased(){
         // Use the same precise absolute seek for dragging and track clicks.
         // A keyframe-only seek can restart audio and video from different
         // decode positions on fragmented MP4 sources.
+        seekSyncDiagnosticTimer_.stop();
+        seekSyncDiagnosticSamplesRemaining_ = 0;
+        seekSyncDiagnosticPath_ = currentPath_;
+        ++seekDiagnosticSequence_;
         seekCommitDiagnosticTarget_ = target;
         seekCommitDiagnosticPending_ = true;
         seekCommitDiagnosticClock_.restart();
@@ -1474,7 +1511,8 @@ void PlayerWindow::seekReleased(){
             {QStringLiteral("position_before_sec"), positionBefore},
             {QStringLiteral("audio_delay_sec"), mpv_.audioDelay()},
             {QStringLiteral("fragmented_mp4"), fragmentedMp4Current_},
-            {QStringLiteral("preview_move_count"), seekPreviewMoveCount_}
+            {QStringLiteral("preview_move_count"), seekPreviewMoveCount_},
+            {QStringLiteral("seek_sequence"), static_cast<double>(seekDiagnosticSequence_)}
         });
         mpv_.seekAbsolute(target);
         showSeekOsd("이동",target);

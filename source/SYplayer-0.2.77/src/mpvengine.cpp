@@ -11,6 +11,7 @@ static_assert(MPV_CLIENT_API_VERSION == MPV_MAKE_VERSION(2, 6), "SYplayer requir
 #include <cstddef>
 #include <string>
 #include <cmath>
+#include <limits>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -535,6 +536,39 @@ std::int64_t MpvEngine::getInt64(const char* property, std::int64_t fallback) co
     if (!handle_) return fallback;
     std::int64_t value = fallback;
     return getProperty_(handle_, property, MPV_FORMAT_INT64, &value) < 0 ? fallback : value;
+}
+
+QJsonObject MpvEngine::syncDiagnosticSnapshot() const {
+    const auto real = [this](const char* property) -> QJsonValue {
+        const double value = getDouble(property, std::numeric_limits<double>::quiet_NaN());
+        return std::isfinite(value) ? QJsonValue(value) : QJsonValue(QJsonValue::Null);
+    };
+    const auto counter = [this](const char* property) -> QJsonValue {
+        const std::int64_t value = getInt64(property, -1);
+        return value >= 0 ? QJsonValue(static_cast<double>(value))
+                          : QJsonValue(QJsonValue::Null);
+    };
+    const int pausedValue = getFlag("pause", -1);
+
+    QJsonObject snapshot;
+    snapshot.insert(QStringLiteral("time_pos_sec"), real("time-pos"));
+    snapshot.insert(QStringLiteral("audio_pts_sec"), real("audio-pts"));
+    snapshot.insert(QStringLiteral("avsync_sec"), real("avsync"));
+    snapshot.insert(QStringLiteral("total_avsync_change_sec"), real("total-avsync-change"));
+    snapshot.insert(QStringLiteral("vo_presentation_delay_sec"), real("vo-presentation-delay"));
+    snapshot.insert(QStringLiteral("audio_delay_sec"), real("audio-delay"));
+    snapshot.insert(QStringLiteral("decoder_frame_drop_count"), counter("decoder-frame-drop-count"));
+    snapshot.insert(QStringLiteral("vo_frame_drop_count"), counter("frame-drop-count"));
+    snapshot.insert(QStringLiteral("vo_delayed_frame_count"), counter("vo-delayed-frame-count"));
+    snapshot.insert(QStringLiteral("hwdec_current"), getString("hwdec-current"));
+    snapshot.insert(QStringLiteral("hwdec_interop"), getString("hwdec-interop"));
+    snapshot.insert(QStringLiteral("video_codec"), getString("video-codec-name"));
+    snapshot.insert(QStringLiteral("audio_codec"), getString("audio-codec-name"));
+    snapshot.insert(QStringLiteral("audio_output_driver"), getString("current-ao"));
+    snapshot.insert(QStringLiteral("video_sync_mode"), getString("video-sync"));
+    snapshot.insert(QStringLiteral("paused"), pausedValue < 0
+        ? QJsonValue(QJsonValue::Null) : QJsonValue(pausedValue != 0));
+    return snapshot;
 }
 
 QString MpvEngine::playbackInfo(const QString& filePath) const {

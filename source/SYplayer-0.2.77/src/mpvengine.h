@@ -5,6 +5,7 @@
 #include <QStringList>
 #include <QVector>
 #include <QLibrary>
+#include <QJsonObject>
 #include <cstdint>
 
 struct MpvAudioDevice { QString name; QString description; bool isDefault = false; };
@@ -49,6 +50,7 @@ public:
     QVector<MpvAudioDevice> audioDevices(QString* diagnostic = nullptr) const;
     bool setAudioDevice(const QString& deviceName, QString* error = nullptr);
     QString currentAudioDevice() const;
+    QJsonObject syncDiagnosticSnapshot() const;
     QString playbackInfo(const QString& filePath) const;
     void pollEvents();
 
