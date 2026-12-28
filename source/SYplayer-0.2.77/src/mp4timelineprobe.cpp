@@ -340,6 +340,32 @@ void parseTrackFragment(const QByteArray& moof, const MemoryBox& traf,
     trackIt->hasDecodeEnd = true;
 }
 
+void parseMovieRandomAccessBox(const QByteArray& mfra,
+                                int* tfraTrackCount, int* tfraEntryCount) {
+    if (!tfraTrackCount || !tfraEntryCount || mfra.size() < 8) return;
+    MemoryBox root;
+    int rootCursor = 0;
+    if (!nextMemoryBox(mfra, rootCursor, mfra.size(), &root) ||
+        root.type != QByteArrayLiteral("mfra"))
+        return;
+
+    int cursor = root.payload;
+    while (cursor < root.end) {
+        MemoryBox child;
+        if (!nextMemoryBox(mfra, cursor, root.end, &child)) break;
+        if (child.type != QByteArrayLiteral("tfra") ||
+            child.end - child.payload < 16)
+            continue;
+
+        const quint32 entries = readU32(mfra, child.payload + 12);
+        ++(*tfraTrackCount);
+        if (entries <= quint32(std::numeric_limits<int>::max() - *tfraEntryCount))
+            *tfraEntryCount += int(entries);
+        else
+            *tfraEntryCount = std::numeric_limits<int>::max();
+    }
+}
+
 void parseMovieFragment(const QByteArray& moof, QMap<quint32, TrackInfo>* tracks) {
     if (!tracks || moof.size() < 8) return;
     MemoryBox root;
@@ -370,6 +396,7 @@ FragmentedMp4TimelineInfo probeFragmentedMp4Timeline(const QString& path) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) return result;
     const qint64 fileSize = file.size();
+    result.fileSizeBytes = fileSize;
     if (fileSize < 16) return result;
 
     QMap<quint32, TrackInfo> tracks;
@@ -383,6 +410,7 @@ FragmentedMp4TimelineInfo probeFragmentedMp4Timeline(const QString& path) {
         if (!readFileBoxHeader(file, offset, fileSize, &box)) break;
         if (box.type == QByteArrayLiteral("moof")) {
             result.fragmented = true;
+            ++result.fragmentCount;
             if (movieParsed) {
                 QByteArray bytes;
                 if (readWholeBox(file, box, kMaximumMoofBytes, &bytes))
@@ -390,6 +418,12 @@ FragmentedMp4TimelineInfo probeFragmentedMp4Timeline(const QString& path) {
             } else if (moofsBeforeMoov.size() < kMaximumDeferredMoofs) {
                 moofsBeforeMoov.push_back(box);
             }
+        } else if (box.type == QByteArrayLiteral("mfra")) {
+            result.mfraPresent = true;
+            QByteArray bytes;
+            if (readWholeBox(file, box, kMaximumMoovBytes, &bytes))
+                parseMovieRandomAccessBox(bytes, &result.tfraTrackCount,
+                                          &result.tfraEntryCount);
         } else if (box.type == QByteArrayLiteral("moov") && !movieParsed) {
             QByteArray bytes;
             if (readWholeBox(file, box, kMaximumMoovBytes, &bytes)) {
