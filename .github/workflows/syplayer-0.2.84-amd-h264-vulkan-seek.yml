@@ -3,7 +3,7 @@ name: SYplayer 0.2.84 - AMD H.264 Vulkan Video seek recovery cloud build
 on:
   push:
     branches:
-      - work/syplayer-0.2.84-timeline-aware-seek-diagnostics-20261228
+      - work/syplayer-0.2.84-amd-h264-vulkan-seek-20261228
   workflow_dispatch:
     inputs:
       publish_release:
