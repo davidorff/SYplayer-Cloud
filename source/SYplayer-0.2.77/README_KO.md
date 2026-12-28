@@ -1,5 +1,15 @@
-# SYplayer 0.2.83
+# SYplayer 0.2.84
 
+## 0.2.84 변경 사항 — AMD H.264 탐색 후 영상 프레임 복구 경로
+- Windows에서 주 모니터를 구동하는 DXGI 어댑터가 AMD(Vendor ID 0x1002)인 경우에만 Vulkan Video 경로를 우선 사용합니다: `vo=gpu-next`, `gpu-api=vulkan`, `gpu-context=winvk`, `hwdec=vulkan`.
+- AMD 경로에서는 문제가 보고된 D3D11VA/DXVA2 하드웨어 디코딩을 사용하지 않습니다. Vulkan Video를 지원하지 않는 코덱은 libmpv가 소프트웨어 디코딩으로 처리하도록 둡니다.
+- AMD Vulkan 렌더러 초기화 자체가 실패하면 D3D11 영상 출력 + 소프트웨어 디코딩으로 한 번 대체 초기화합니다. 대체 경로에서도 D3D11VA/DXVA2 디코딩은 활성화하지 않습니다.
+- AMD가 아닌 주 디스플레이 어댑터에서는 기존 `vo=gpu` + D3D11 + `d3d11va,dxva2,auto-safe` 구성을 그대로 유지합니다.
+- 현재 선택된 VO 드라이버를 `video_output_driver`로 비동기 관찰해 실제 기기에서 사용 경로를 로그로 확인할 수 있습니다.
+- 재생바 미리보기/최종 탐색 명령은 변경하지 않습니다. 최종 커밋은 기존 단일 `absolute+exact`이며 오디오 싱크·캐시·원본 파일 동작도 변경하지 않습니다.
+- 이 버전은 AMD H.264 탐색 정지 현상에 대한 근거 기반 우회 경로입니다. 실제 화면 프레임 복구 및 음성 재개 시간은 사용자 Windows 기기에서 검증해야 합니다.
+
+## 0.2.83 변경 사항 — 타임라인 보정 및 탐색 도착 시점 진단
 ## 0.2.83 변경 사항 — 타임라인 보정 및 탐색 도착 시점 진단
 - MPV 원본 `time-pos`와 플레이어 타임라인 위치를 분리합니다. MP4 PTS가 0이 아닌 경우 `timestamp_offset_sec` 및 rebased 상태를 반영해 상대 위치를 계산하고, 원본 PTS도 `raw_time_pos_sec`로 함께 기록합니다.
 - `PLAYBACK_RESTART`는 재개 이벤트로만 기록하고, 실제 탐색 도착 판정은 재개 이후 `seeking=false`이며 보정된 위치가 목표의 ±0.5초 이내인 첫 비동기 샘플에서 별도로 기록합니다.
@@ -45,7 +55,9 @@ Qt 6 기반 Windows x64 플레이어. LGPL libmpv 0.42.0을 고정 탑재합니�
 - 0.2.49의 탐색바 드래그 미리보기와 libmpv 0.42.0 연동은 유지합니다.
 
 ## 유지되는 재생 설정
-- `vo=gpu`, `gpu-context=d3d11`, `hwdec=d3d11va,dxva2,auto-safe`
+- AMD 주 디스플레이: `vo=gpu-next`, `gpu-api=vulkan`, `gpu-context=winvk`, `hwdec=vulkan` (Vulkan 미지원 코덱은 소프트웨어 디코딩 fallback)
+- AMD Vulkan 초기화 실패 시: `vo=gpu`, `gpu-context=d3d11`, `hwdec=no`
+- 비AMD 주 디스플레이: `vo=gpu`, `gpu-context=d3d11`, `hwdec=d3d11va,dxva2,auto-safe`
 - `d3d11va-zero-copy=no`, `hwdec-extra-frames=auto`
 - 디먹서 캐시 24/8MiB, WASAPI, 기존 소프트웨어 디코더 스레드 설정
 - 기존 영상·음성·자막 재생, 싱크 동작, 재생목록 및 자동 다음 파일 재생
