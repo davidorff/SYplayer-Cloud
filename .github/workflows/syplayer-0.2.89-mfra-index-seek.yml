@@ -3,7 +3,7 @@ name: SYplayer 0.2.89 - fragmented MP4 mfra index seek cloud build
 on:
   push:
     branches:
-      - work/syplayer-0.2.89-restore-exact-mouse-seek-20261228
+      - work/syplayer-0.2.89-mp4-mfra-index-seek-20261228
   workflow_dispatch:
     inputs:
       publish_release:
