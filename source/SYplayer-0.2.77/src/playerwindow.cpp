@@ -657,8 +657,12 @@ PlayerWindow::PlayerWindow(QWidget* parent, const QString& settingsFilePath) : Q
     connect(&mpv_, &MpvEngine::playbackEnded, this, &PlayerWindow::handlePlaybackEnded);
     connect(&mpv_, &MpvEngine::playbackRestarted, this, [this] {
         const QJsonObject diagnosticSnapshot = mpv_.syncDiagnosticSnapshot();
+        // time_pos_sec is normalized to the player timeline; preserve the raw
+        // MPV PTS as a separate field for fragmented-MP4 offset diagnosis.
         const QJsonValue actualPositionValue = diagnosticSnapshot.value(QStringLiteral("time_pos_sec"));
-        const QJsonValue positionErrorValue = actualPositionValue.isDouble()
+        const QJsonValue rawActualPositionValue = diagnosticSnapshot.value(QStringLiteral("raw_time_pos_sec"));
+        const QJsonValue positionErrorValue = actualPositionValue.isDouble() &&
+                seekCommitDiagnosticTarget_ >= 0.0
             ? QJsonValue(actualPositionValue.toDouble() - seekCommitDiagnosticTarget_)
             : QJsonValue(QJsonValue::Null);
         if (seekCommitDiagnosticPending_) {
@@ -669,6 +673,7 @@ PlayerWindow::PlayerWindow(QWidget* parent, const QString& settingsFilePath) : Q
                 {QStringLiteral("seek_sequence"), static_cast<double>(seekDiagnosticSequence_)},
                 {QStringLiteral("target_sec"), seekCommitDiagnosticTarget_},
                 {QStringLiteral("actual_position_sec"), actualPositionValue},
+                {QStringLiteral("raw_actual_position_sec"), rawActualPositionValue},
                 {QStringLiteral("position_error_sec"), positionErrorValue},
                 {QStringLiteral("commit_to_restart_ms"), seekSyncDiagnosticRestartElapsedMs_},
                 {QStringLiteral("mpv_sync"), diagnosticSnapshot},
@@ -784,6 +789,7 @@ PlayerWindow::PlayerWindow(QWidget* parent, const QString& settingsFilePath) : Q
             currentPath_.isEmpty() || currentPath_ != seekSyncDiagnosticPath_) {
             seekSyncDiagnosticTimer_.stop();
             seekSyncDiagnosticSamplesRemaining_ = 0;
+            seekSyncDiagnosticTarget_ = -1.0;
             return;
         }
         ++seekSyncDiagnosticSampleIndex_;
@@ -791,6 +797,40 @@ PlayerWindow::PlayerWindow(QWidget* parent, const QString& settingsFilePath) : Q
             ? seekCommitDiagnosticClock_.elapsed() : -1;
         const qint64 sinceRestartMs = seekSyncDiagnosticRestartSeen_ && sinceCommitMs >= 0 && seekSyncDiagnosticRestartElapsedMs_ >= 0
             ? sinceCommitMs - seekSyncDiagnosticRestartElapsedMs_ : -1;
+        const QJsonObject diagnosticSnapshot = mpv_.syncDiagnosticSnapshot();
+        const QJsonValue positionValue = diagnosticSnapshot.value(QStringLiteral("time_pos_sec"));
+        const QJsonValue seekingValue = diagnosticSnapshot.value(QStringLiteral("seeking"));
+        const bool positionValid = positionValue.isDouble() &&
+            std::isfinite(positionValue.toDouble()) && positionValue.toDouble() >= 0.0;
+        const bool seekingKnown = seekingValue.isBool();
+        const bool isSeeking = seekingKnown && seekingValue.toBool();
+        QJsonValue positionErrorValue(QJsonValue::Null);
+        double positionErrorSeconds = 0.0;
+        if (positionValid && seekSyncDiagnosticTarget_ >= 0.0) {
+            positionErrorSeconds = positionValue.toDouble() - seekSyncDiagnosticTarget_;
+            positionErrorValue = QJsonValue(positionErrorSeconds);
+        }
+        constexpr double kTargetToleranceSeconds = 0.5;
+        const bool targetPositionMatch = seekSyncDiagnosticRestartSeen_ &&
+            positionValid && seekingKnown && !isSeeking &&
+            seekSyncDiagnosticTarget_ >= 0.0 &&
+            std::abs(positionErrorSeconds) <= kTargetToleranceSeconds;
+        if (targetPositionMatch && !seekSyncDiagnosticTargetReached_) {
+            seekSyncDiagnosticTargetReached_ = true;
+            seekSyncDiagnosticTargetReachedElapsedMs_ = sinceCommitMs;
+            logPlaybackTimelineDiagnostic(QStringLiteral("seekbar_target_reached"), currentPath_, {
+                {QStringLiteral("seek_sequence"), static_cast<double>(seekDiagnosticSequence_)},
+                {QStringLiteral("target_sec"), seekSyncDiagnosticTarget_},
+                {QStringLiteral("timeline_position_sec"), positionValue},
+                {QStringLiteral("raw_time_pos_sec"), diagnosticSnapshot.value(QStringLiteral("raw_time_pos_sec"))},
+                {QStringLiteral("position_error_sec"), positionErrorValue},
+                {QStringLiteral("commit_to_target_ms"), sinceCommitMs},
+                {QStringLiteral("restart_to_target_ms"), sinceRestartMs},
+                {QStringLiteral("seeking"), false},
+                {QStringLiteral("mpv_sync"), diagnosticSnapshot},
+                {QStringLiteral("note"), QStringLiteral("First cached sample after PLAYBACK_RESTART with seeking=false and timeline position within +/-0.5 s; not proof of compositor presentation or audible output")}
+            });
+        }
         logPlaybackTimelineDiagnostic(QStringLiteral("seekbar_sync_sample"), currentPath_, {
             {QStringLiteral("seek_sequence"), static_cast<double>(seekDiagnosticSequence_)},
             {QStringLiteral("sample_index"), seekSyncDiagnosticSampleIndex_},
@@ -798,11 +838,30 @@ PlayerWindow::PlayerWindow(QWidget* parent, const QString& settingsFilePath) : Q
             {QStringLiteral("since_restart_ms"), sinceRestartMs},
             {QStringLiteral("restart_seen"), seekSyncDiagnosticRestartSeen_},
             {QStringLiteral("phase"), seekSyncDiagnosticRestartSeen_ ? QStringLiteral("after_playback_restart") : QStringLiteral("waiting_for_playback_restart")},
-            {QStringLiteral("mpv_sync"), mpv_.syncDiagnosticSnapshot()}
+            {QStringLiteral("target_sec"), seekSyncDiagnosticTarget_},
+            {QStringLiteral("position_error_sec"), positionErrorValue},
+            {QStringLiteral("target_position_match"), targetPositionMatch},
+            {QStringLiteral("target_reached"), seekSyncDiagnosticTargetReached_},
+            {QStringLiteral("seeking_known"), seekingKnown},
+            {QStringLiteral("seeking"), seekingKnown ? QJsonValue(isSeeking) : QJsonValue(QJsonValue::Null)},
+            {QStringLiteral("mpv_sync"), diagnosticSnapshot}
         });
         --seekSyncDiagnosticSamplesRemaining_;
-        if (seekSyncDiagnosticSamplesRemaining_ <= 0)
+        if (seekSyncDiagnosticSamplesRemaining_ <= 0) {
+            if (!seekSyncDiagnosticTargetReached_) {
+                logPlaybackTimelineDiagnostic(QStringLiteral("seekbar_target_not_reached_timeout"), currentPath_, {
+                    {QStringLiteral("seek_sequence"), static_cast<double>(seekDiagnosticSequence_)},
+                    {QStringLiteral("target_sec"), seekSyncDiagnosticTarget_},
+                    {QStringLiteral("samples_collected"), seekSyncDiagnosticSampleIndex_},
+                    {QStringLiteral("observation_window_ms"), sinceCommitMs},
+                    {QStringLiteral("restart_seen"), seekSyncDiagnosticRestartSeen_},
+                    {QStringLiteral("mpv_sync"), diagnosticSnapshot},
+                    {QStringLiteral("note"), QStringLiteral("Target was not observed with seeking=false within the 10-second diagnostic window; this is an observation timeout, not proof that playback never reached the target")}
+                });
+            }
             seekSyncDiagnosticTimer_.stop();
+            seekSyncDiagnosticTarget_ = -1.0;
+        }
     });
 
     connect(&osdTimer_, &QTimer::timeout, this, [this] {
@@ -1505,6 +1564,9 @@ void PlayerWindow::seekReleased(){
         seekSyncDiagnosticSamplesRemaining_ = 40;
         seekSyncDiagnosticRestartElapsedMs_ = -1;
         seekSyncDiagnosticRestartSeen_ = false;
+        seekSyncDiagnosticTarget_ = target;
+        seekSyncDiagnosticTargetReached_ = false;
+        seekSyncDiagnosticTargetReachedElapsedMs_ = -1;
         seekSyncDiagnosticPath_ = currentPath_;
         ++seekDiagnosticSequence_;
         seekCommitDiagnosticTarget_ = target;
@@ -1518,7 +1580,8 @@ void PlayerWindow::seekReleased(){
             {QStringLiteral("audio_delay_sec"), mpv_.audioDelay()},
             {QStringLiteral("fragmented_mp4"), fragmentedMp4Current_},
             {QStringLiteral("preview_move_count"), seekPreviewMoveCount_},
-            {QStringLiteral("seek_sequence"), static_cast<double>(seekDiagnosticSequence_)}
+            {QStringLiteral("seek_sequence"), static_cast<double>(seekDiagnosticSequence_)},
+            {QStringLiteral("timestamp_context"), mpv_.syncDiagnosticSnapshot()}
         });
         // Start collecting before dispatching the seek so samples can capture the
         // pending-demux/decoder interval as well as the post-restart timeline.

@@ -628,7 +628,33 @@ void MpvEngine::updateSyncDiagnosticProperty(const char* propertyName, int forma
 QJsonObject MpvEngine::syncDiagnosticSnapshot() const {
     // All values are copied from MPV_EVENT_PROPERTY_CHANGE notifications.
     // This accessor must never call mpv_get_property* on the GUI thread.
-    return syncDiagnosticSnapshotCache_;
+    // Keep the MPV PTS and the user-facing timeline position separately:
+    // fragmented MP4 streams can start at a non-zero presentation timestamp.
+    QJsonObject snapshot = syncDiagnosticSnapshotCache_;
+    const QJsonValue rawPositionValue = snapshot.value(QStringLiteral("time_pos_sec"));
+    snapshot.insert(QStringLiteral("raw_time_pos_sec"), rawPositionValue);
+    snapshot.insert(QStringLiteral("timestamp_offset_sec"), timestampOffsetSeconds_);
+    snapshot.insert(QStringLiteral("timestamps_rebased"), timestampsRebased_);
+    snapshot.insert(QStringLiteral("timestamp_mode_resolved"), timestampModeResolved_);
+
+    const double rawPosition = rawPositionValue.toDouble(-1.0);
+    const bool rawPositionValid = rawPositionValue.isDouble() &&
+        std::isfinite(rawPosition) && rawPosition >= 0.0;
+    if (!timestampModeResolved_ || !rawPositionValid) {
+        snapshot.insert(QStringLiteral("time_pos_sec"), QJsonValue(QJsonValue::Null));
+        snapshot.insert(QStringLiteral("timeline_position_valid"), false);
+        snapshot.insert(QStringLiteral("timestamp_offset_applied"), false);
+        return snapshot;
+    }
+
+    const bool applyTimestampOffset = !timestampsRebased_ && timestampOffsetSeconds_ > 0.0;
+    const double timelinePosition = applyTimestampOffset
+        ? std::max(0.0, rawPosition - timestampOffsetSeconds_)
+        : rawPosition;
+    snapshot.insert(QStringLiteral("time_pos_sec"), timelinePosition);
+    snapshot.insert(QStringLiteral("timeline_position_valid"), true);
+    snapshot.insert(QStringLiteral("timestamp_offset_applied"), applyTimestampOffset);
+    return snapshot;
 }
 
 QString MpvEngine::playbackInfo(const QString& filePath) const {

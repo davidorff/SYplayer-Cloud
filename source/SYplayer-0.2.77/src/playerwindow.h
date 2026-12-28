@@ -179,6 +179,9 @@ private:
     int seekSyncDiagnosticSamplesRemaining_ = 0;
     qint64 seekSyncDiagnosticRestartElapsedMs_ = -1;
     bool seekSyncDiagnosticRestartSeen_ = false;
+    double seekSyncDiagnosticTarget_ = -1.0;
+    bool seekSyncDiagnosticTargetReached_ = false;
+    qint64 seekSyncDiagnosticTargetReachedElapsedMs_ = -1;
     QString seekSyncDiagnosticPath_;
     bool lastNavigationWasNext_ = true;
     bool firstPlaybackRestartLogged_ = false;
