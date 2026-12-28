@@ -637,8 +637,13 @@ PlayerWindow::PlayerWindow(QWidget* parent, const QString& settingsFilePath) : Q
         releaseNativeSeekKeys();
         seeking_=true;
         seekSliderMoved_=false;
+        seekPreviewMoveCount_ = 0;
         pendingSeekTarget_=-1.0;
         seekCoalesceTimer_.stop();
+        logPlaybackTimelineDiagnostic(QStringLiteral("seekbar_drag_begin"), currentPath_, {
+            {QStringLiteral("position_before_sec"), mpv_.timePosition()},
+            {QStringLiteral("fragmented_mp4"), fragmentedMp4Current_}
+        });
     });
     connect(seekSlider_,&QSlider::sliderMoved,this,&PlayerWindow::seekPreviewMoved);
     connect(seekSlider_,&QSlider::sliderReleased,this,&PlayerWindow::seekReleased);
@@ -651,6 +656,19 @@ PlayerWindow::PlayerWindow(QWidget* parent, const QString& settingsFilePath) : Q
     });
     connect(&mpv_, &MpvEngine::playbackEnded, this, &PlayerWindow::handlePlaybackEnded);
     connect(&mpv_, &MpvEngine::playbackRestarted, this, [this] {
+        if (seekCommitDiagnosticPending_) {
+            const double actualPosition = mpv_.timePosition();
+            logPlaybackTimelineDiagnostic(QStringLiteral("seekbar_playback_restart"), currentPath_, {
+                {QStringLiteral("target_sec"), seekCommitDiagnosticTarget_},
+                {QStringLiteral("actual_position_sec"), actualPosition},
+                {QStringLiteral("position_error_sec"), actualPosition - seekCommitDiagnosticTarget_},
+                {QStringLiteral("commit_to_restart_ms"), seekCommitDiagnosticClock_.isValid()
+                    ? qint64(seekCommitDiagnosticClock_.elapsed()) : qint64(-1)},
+                {QStringLiteral("note"), QStringLiteral("MPV playback-restart event; not proof of compositor-presented frame")}
+            });
+            seekCommitDiagnosticPending_ = false;
+            seekCommitDiagnosticTarget_ = -1.0;
+        }
         if (!firstPlaybackRestartLogged_ && mpvFileReady_) {
             firstPlaybackRestartLogged_ = true;
             if (mpvLoadCommandClock_.isValid())
@@ -1436,18 +1454,29 @@ void PlayerWindow::updatePlayback(){
 void PlayerWindow::seekReleased(){
     seekOsdAwaitingActual_ = false;
     if(mpv_.isReady()&&playbackDuration()>0){
+        const bool wasDragged = seekSliderMoved_;
+        const double positionBefore = mpv_.timePosition();
         const double target=playbackDuration()*seekSlider_->value()/10000.0;
         pendingResumePosition_ = -1.0;
         resumePositionReady_ = false;
         resumeSeekGuardTarget_ = -1.0;
-        if (seekSliderMoved_) {
-            // Dragging only updates the OSD. Commit exactly one keyframe seek
-            // after the pointer is released to avoid repeated demux/decoder resets.
-            mpv_.seekAbsoluteKeyframes(target);
-        } else {
-            // A track click remains a single accurate absolute seek.
-            mpv_.seekAbsolute(target);
-        }
+
+        // Use the same precise absolute seek for dragging and track clicks.
+        // A keyframe-only seek can restart audio and video from different
+        // decode positions on fragmented MP4 sources.
+        seekCommitDiagnosticTarget_ = target;
+        seekCommitDiagnosticPending_ = true;
+        seekCommitDiagnosticClock_.restart();
+        logPlaybackTimelineDiagnostic(QStringLiteral("seekbar_commit"), currentPath_, {
+            {QStringLiteral("seek_type"), wasDragged ? QStringLiteral("drag") : QStringLiteral("click")},
+            {QStringLiteral("seek_mode"), QStringLiteral("absolute+exact")},
+            {QStringLiteral("target_sec"), target},
+            {QStringLiteral("position_before_sec"), positionBefore},
+            {QStringLiteral("audio_delay_sec"), mpv_.audioDelay()},
+            {QStringLiteral("fragmented_mp4"), fragmentedMp4Current_},
+            {QStringLiteral("preview_move_count"), seekPreviewMoveCount_}
+        });
+        mpv_.seekAbsolute(target);
         showSeekOsd("이동",target);
     }
     seeking_=false;
@@ -1460,6 +1489,7 @@ void PlayerWindow::seekPreviewMoved(int value) {
     if (!std::isfinite(duration) || duration <= 0.0) return;
 
     seekSliderMoved_ = true;
+    ++seekPreviewMoveCount_;
     pendingResumePosition_ = -1.0;
     resumePositionReady_ = false;
     resumeSeekGuardTarget_ = -1.0;
