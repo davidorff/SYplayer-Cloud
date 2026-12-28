@@ -199,15 +199,19 @@ bool MpvEngine::initialize(quintptr videoWindowId, const QString& libraryPath, Q
             setOption("rebase-start-time", "yes", attemptError) &&
             setOption("force-window", "no", attemptError);
 
-        // The AMD H.264 D3D11VA seek/flush path has a documented stale-reference
-        // frame problem on some remuxed/open-GOP streams. Prefer the Vulkan Video
-        // decoder on the AMD adapter driving the primary display. Unsupported
-        // Vulkan codecs can still fall back to mpv's software decoder.
+        // 0.2.84 proved that the AMD Vulkan Video route is active, but the
+        // user's seek reproduction still waits 0.6-2.2 s for seeking=false
+        // and audio PTS. Keep the Vulkan renderer while forcing software
+        // H.264 decoding to isolate Vulkan Video decode from video presentation.
+        // Vulkan-renderer initialization failure still falls back to D3D11
+        // presentation plus software decoding.
         const bool videoOptionsOk = commonOptionsOk && (useVulkanVideo
             ? (setOption("vo", "gpu-next", attemptError) &&
                setOption("gpu-api", "vulkan", attemptError) &&
                setOption("gpu-context", "winvk", attemptError) &&
-               setOption("hwdec", "vulkan", attemptError))
+               setOption("hwdec", forceSoftwareDecode
+                    ? QStringLiteral("no") : QStringLiteral("vulkan"),
+                    attemptError))
             : (setOption("vo", "gpu", attemptError) &&
                setOption("gpu-context", "d3d11", attemptError) &&
                setOption("hwdec", forceSoftwareDecode
@@ -249,10 +253,10 @@ bool MpvEngine::initialize(quintptr videoWindowId, const QString& libraryPath, Q
 
     if (amdPrimaryDisplay) {
         QString vulkanError;
-        if (initializeProfile(true, false, &vulkanError)) {
-            qInfo() << "SYplayer video route: AMD primary display / gpu-next + Vulkan Video";
+        if (initializeProfile(true, true, &vulkanError)) {
+            qInfo() << "SYplayer video route: AMD primary display / gpu-next Vulkan renderer + software decode (hwdec=no)";
         } else {
-            qWarning() << "AMD Vulkan route unavailable; retrying with D3D11 rendering and software decode:"
+            qWarning() << "AMD Vulkan renderer unavailable; retrying with D3D11 rendering and software decode:"
                        << vulkanError;
             QString fallbackError;
             if (!initializeProfile(false, true, &fallbackError)) {
