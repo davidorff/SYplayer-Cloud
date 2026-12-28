@@ -44,6 +44,14 @@ for field in (
 ):
     assert f'QStringLiteral("{field}")' in player
 
+for fieldCamel in (
+    "videoSampleCountFirstEpoch",
+    "videoSampleFlagsKnownCountFirstEpoch",
+    "videoSyncSampleCountFirstEpoch",
+    "maxVideoSyncGapSeconds"
+):
+    assert f"mp4Timeline.{fieldCamel}" in player
+
 # Keep WASAPI, cache, timestamp correction and original-source-only playback.
 assert 'setOption("ao", "wasapi", attemptError)' in engine
 assert 'setOption("cache", "yes", attemptError)' in engine
