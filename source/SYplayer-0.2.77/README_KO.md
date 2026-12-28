@@ -1,4 +1,13 @@
-# SYplayer 0.2.84
+# SYplayer 0.2.85
+
+## 0.2.85 변경 사항 — AMD Vulkan 렌더러 유지 + 소프트웨어 디코딩 분리 시험
+- 0.2.84 로그에서 실제 `hwdec_current=vulkan`, `hwdec_interop=vulkan`, `video_output_driver=gpu-next`가 확인됐지만 세 번의 탐색 재개까지 613ms, 1,363ms, 2,184ms가 걸렸습니다. 세 번째 탐색에서는 오디오 PTS도 2,250ms 후에야 다시 관찰됐습니다.
+- 이번 분리 시험은 AMD 주 디스플레이에서 Vulkan 렌더러(`gpu-next` + `vulkan` + `winvk`)는 유지하되 `hwdec=no`로 하드웨어 디코딩만 끕니다. H.264를 포함한 영상 디코딩은 libmpv 소프트웨어 디코더가 수행합니다.
+- 이 구성에서 화면 갱신 문제가 사라지면 0.2.84의 Vulkan Video 하드웨어 디코더 경로가 원인 후보가 됩니다. 동일 증상이면 Vulkan 렌더러/프레임 표시 또는 MP4 정확 탐색/디먹서 경로를 더 분리해야 합니다.
+- AMD Vulkan 렌더러 자체를 초기화하지 못하면 D3D11 출력 + 소프트웨어 디코딩으로 대체합니다. AMD 경로에서는 D3D11VA/DXVA2 하드웨어 디코딩을 사용하지 않습니다.
+- AMD가 아닌 주 디스플레이 어댑터는 기존 D3D11 + D3D11VA/DXVA2 구성을 그대로 유지합니다.
+- 탐색 명령은 기존 단일 `absolute+exact`이며 오디오 싱크, 캐시, 원본 파일 동작을 변경하지 않습니다.
+- 실기기에서 성능과 프레임 갱신을 확인하기 위한 분리 시험판이며 최종 성능 설정으로 확정한 버전이 아닙니다.
 
 ## 0.2.84 변경 사항 — AMD H.264 탐색 후 영상 프레임 복구 경로
 - Windows에서 주 모니터를 구동하는 DXGI 어댑터가 AMD(Vendor ID 0x1002)인 경우에만 Vulkan Video 경로를 우선 사용합니다: `vo=gpu-next`, `gpu-api=vulkan`, `gpu-context=winvk`, `hwdec=vulkan`.
@@ -54,8 +63,8 @@ Qt 6 기반 Windows x64 플레이어. LGPL libmpv 0.42.0을 고정 탑재합니�
 - 0.2.49의 탐색바 드래그 미리보기와 libmpv 0.42.0 연동은 유지합니다.
 
 ## 유지되는 재생 설정
-- AMD 주 디스플레이: `vo=gpu-next`, `gpu-api=vulkan`, `gpu-context=winvk`, `hwdec=vulkan` (Vulkan 미지원 코덱은 소프트웨어 디코딩 fallback)
-- AMD Vulkan 초기화 실패 시: `vo=gpu`, `gpu-context=d3d11`, `hwdec=no`
+- AMD 주 디스플레이 시험 경로: `vo=gpu-next`, `gpu-api=vulkan`, `gpu-context=winvk`, `hwdec=no` (소프트웨어 디코딩)
+- AMD Vulkan 렌더러 초기화 실패 시: `vo=gpu`, `gpu-context=d3d11`, `hwdec=no`
 - 비AMD 주 디스플레이: `vo=gpu`, `gpu-context=d3d11`, `hwdec=d3d11va,dxva2,auto-safe`
 - `d3d11va-zero-copy=no`, `hwdec-extra-frames=auto`
 - 디먹서 캐시 24/8MiB, WASAPI, 기존 소프트웨어 디코더 스레드 설정
