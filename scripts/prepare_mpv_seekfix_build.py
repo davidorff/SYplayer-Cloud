@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inject the pinned, tested FFmpeg patch step into zhongfly's build script."""
+"""Inject the pinned FFmpeg MOV seek fix into the upstream Windows libmpv build."""
 from __future__ import annotations
 
 import argparse
@@ -7,6 +7,26 @@ from pathlib import Path
 
 FFMPEG_COMMIT = "3166f4523bb7c31e18fdcc498d41fc5c284a21ab"
 MPV_COMMIT = "afd386480c27e8556e9fdef503a9ca82ab754d4f"
+GME_REPOSITORY = "https://github.com/libgme/game-music-emu.git"
+GME_COMMIT = "e76bdc0cb916e79aa540290e6edd0c445879d3ba"
+
+DOWNLOAD_GUARD = '''    # build.sh's first download command is intentionally non-fatal; retry it
+    # before update/fullclean so a missing source checkout cannot fail later.
+    # SYPLAYER_SOURCE_DOWNLOAD_RETRY
+    download_ok=0
+    for attempt in 1 2 3 4 5; do
+        if ninja -C "$buildroot/build$bit" download; then
+            download_ok=1
+            break
+        fi
+        echo "Source download incomplete (attempt $attempt/5); retrying in 8 seconds." >&2
+        sleep 8
+    done
+    if [ "$download_ok" -ne 1 ]; then
+        echo "Source download failed after five attempts; stopping before update." >&2
+        exit 1
+    fi
+'''
 
 INJECTION = f'''    # Invalidate any cached FFmpeg build before patching its exact pinned source.
     ninja -C "$buildroot/build$bit" ffmpeg-fullclean
@@ -29,20 +49,65 @@ INJECTION = f'''    # Invalidate any cached FFmpeg build before patching its exa
 '''
 
 
+def patch_game_music_emu_recipe(toolchain_root: Path) -> None:
+    recipe = toolchain_root / "packages" / "game-music-emu.cmake"
+    if not recipe.is_file():
+        raise RuntimeError(f"Expected upstream dependency recipe is missing: {recipe}")
+
+    content = recipe.read_text(encoding="utf-8")
+    old = "    GIT_REPOSITORY https://bitbucket.org/mpyne/game-music-emu.git\n"
+    new = (
+        f"    GIT_REPOSITORY {GME_REPOSITORY}\n"
+        f"    GIT_TAG {GME_COMMIT}\n"
+    )
+
+    if old in content:
+        if content.count(old) != 1:
+            raise RuntimeError("Expected exactly one legacy Game Music Emu repository URL")
+        content = content.replace(old, new, 1)
+        recipe.write_text(content, encoding="utf-8", newline="\n")
+    elif content.count(new) == 1:
+        pass
+    else:
+        raise RuntimeError("Game Music Emu recipe did not match the expected legacy or patched form")
+
+    print(f"GAME_MUSIC_EMU_SOURCE=PASS REPOSITORY={GME_REPOSITORY} COMMIT={GME_COMMIT}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--build-script", required=True, type=Path)
+    ap.add_argument("--toolchain-root", required=True, type=Path)
     args = ap.parse_args()
+
     p = args.build_script.resolve()
+    toolchain_root = args.toolchain_root.resolve()
+    patch_game_music_emu_recipe(toolchain_root)
+
     text = p.read_text(encoding="utf-8")
-    anchor = "    ninja -C $buildroot/build$bit mpv-fullclean\n"
-    count = text.count(anchor)
-    if count != 1:
-        raise RuntimeError(f"Expected one mpv-fullclean insertion point, found {count}")
+    download_anchor = "    ninja -C $buildroot/build$bit update\n"
+    download_count = text.count(download_anchor)
+    if download_count != 1:
+        raise RuntimeError(
+            f"Expected one upstream update insertion point, found {download_count}"
+        )
+    if "SYPLAYER_SOURCE_DOWNLOAD_RETRY" in text:
+        raise RuntimeError("Source download retry hook already exists; refusing duplicate injection")
+    text = text.replace(download_anchor, DOWNLOAD_GUARD + download_anchor, 1)
+
+    mpv_anchor = "    ninja -C $buildroot/build$bit mpv-fullclean\n"
+    mpv_count = text.count(mpv_anchor)
+    if mpv_count != 1:
+        raise RuntimeError(f"Expected one mpv-fullclean insertion point, found {mpv_count}")
     if "FFmpeg source checkout missing" in text or "mov-seek-index-test" in text:
         raise RuntimeError("Seek-fix hook already exists; refusing a second injection")
-    p.write_text(text.replace(anchor, anchor + INJECTION, 1), encoding="utf-8", newline="\n")
-    print(f"MPV_SEEKFIX_BUILD_HOOK=PASS FFMPEG={FFMPEG_COMMIT} MPV={MPV_COMMIT}")
+    text = text.replace(mpv_anchor, mpv_anchor + INJECTION, 1)
+
+    p.write_text(text, encoding="utf-8", newline="\n")
+    print(
+        "MPV_SEEKFIX_BUILD_HOOK=PASS "
+        f"FFMPEG={FFMPEG_COMMIT} MPV={MPV_COMMIT}"
+    )
 
 
 if __name__ == "__main__":

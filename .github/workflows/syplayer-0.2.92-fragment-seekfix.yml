@@ -68,7 +68,7 @@ jobs:
           git am --3way ../mpv-winbuild/compile-lgpl-libmpv.patch
           cd ..
           python3 -m py_compile scripts/patch_ffmpeg_seek_index.py scripts/prepare_mpv_seekfix_build.py
-          python3 scripts/prepare_mpv_seekfix_build.py --build-script mpv-winbuild/build.sh
+          python3 scripts/prepare_mpv_seekfix_build.py --build-script mpv-winbuild/build.sh --toolchain-root mpv-winbuild-cmake
 
       - name: Build pinned x64 LGPL libmpv
         shell: bash
