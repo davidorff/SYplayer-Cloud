@@ -1,6 +1,7 @@
 #include "mp4timelineprobe.h"
 
 #include <QByteArray>
+#include <QDir>
 #include <QTemporaryFile>
 #include <QtGlobal>
 
@@ -110,7 +111,7 @@ QByteArray makeMinimalFragmentedMp4() {
 } // namespace
 
 int main() {
-    QTemporaryFile file;
+    QTemporaryFile file(QDir::tempPath() + QStringLiteral("/syplayer-probe-XXXXXX.mp4"));
     if (!file.open())
         return require(false, "could not create temporary MP4") ? 0 : 1;
 
