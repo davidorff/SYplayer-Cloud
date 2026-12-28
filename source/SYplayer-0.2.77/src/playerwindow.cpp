@@ -1219,6 +1219,17 @@ void PlayerWindow::applyPreparedPlayback(const PlaybackPreparationResult& result
     pendingPlaybackSerial_ = 0;
 
     const FragmentedMp4TimelineInfo& mp4Timeline = result.timeline;
+    if (mp4Timeline.fragmented) {
+        logPlaybackTimelineDiagnostic(QStringLiteral("fragmented_mp4_index_probe"),
+            normalizedPath, {
+                {QStringLiteral("file_size_bytes"), static_cast<double>(mp4Timeline.fileSizeBytes)},
+                {QStringLiteral("fragment_count"), mp4Timeline.fragmentCount},
+                {QStringLiteral("mfra_present"), mp4Timeline.mfraPresent},
+                {QStringLiteral("tfra_track_count"), mp4Timeline.tfraTrackCount},
+                {QStringLiteral("tfra_entry_count"), mp4Timeline.tfraEntryCount},
+                {QStringLiteral("timestamp_reset_count"), mp4Timeline.timestampResetCount}
+            });
+    }
     fragmentedMp4Current_ = mp4Timeline.fragmented;
     fragmentedMp4OriginKnown_ = mp4Timeline.startTimeValid;
     fragmentedMp4DurationSeconds_ = mp4Timeline.durationValid ? mp4Timeline.durationSeconds : 0.0;
