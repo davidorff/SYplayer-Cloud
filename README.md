@@ -9,6 +9,10 @@ SYplayer **0.2.77** Windows x64 source and standard GitHub-hosted build environm
 - Source files are under `source/SYplayer-0.2.77/`. The root `tests/` directory contains the 0.2.77 source-contract test. The root `scripts/` directory contains the Windows build/package script.
 - Previous source archives, caches, patch payloads, and historical workflows are not imported.
 
+## Current diagnostic candidate
+- 0.2.86: AMD primary-display D3D11 renderer + software-decode isolation branch `work/syplayer-0.2.86-amd-d3d11-renderer-software-decode-20261228`.
+- Built on GitHub-hosted Windows runners only. Desktop seeking, visible frame presentation and audible output still require user-device verification.
+
 ## Cloud build
 1. Open **Actions**.
 2. Select **SYplayer 0.2.77 - GitHub-hosted Windows cloud build**.
