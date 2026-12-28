@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(SYplayer VERSION 0.2.83 LANGUAGES CXX)
+project(SYplayer VERSION 0.2.84 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,7 +28,7 @@ add_executable(SYplayer WIN32
 
 target_include_directories(SYplayer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv/include")
 
-target_link_libraries(SYplayer PRIVATE Qt6::Widgets Qt6::Network Qt6::Concurrent ole32 oleaut32 propsys uuid shell32 dwmapi)
+target_link_libraries(SYplayer PRIVATE Qt6::Widgets Qt6::Network Qt6::Concurrent ole32 oleaut32 propsys uuid shell32 dwmapi dxgi)
 target_compile_definitions(SYplayer PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN WINVER=0x0A00 _WIN32_WINNT=0x0A00)
 if(MSVC)
     target_compile_options(SYplayer PRIVATE /W4 /permissive- /EHsc /utf-8)
