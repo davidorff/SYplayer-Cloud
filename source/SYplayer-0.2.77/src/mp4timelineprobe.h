@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QtGlobal>
 
 struct FragmentedMp4TimelineInfo {
     bool fragmented = false;
