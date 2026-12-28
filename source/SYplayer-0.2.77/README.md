@@ -51,7 +51,7 @@ See `BUILD_STATUS.md` and `third_party/mpv/README-LGPL.md`.
 
 
 ## 0.2.89 fragmented MP4 random-access index
-- For MP4/M4V/MOV inputs, passes FFmpeg MOV demuxer option `use_mfra_for=pts` through mpv's file-local `demuxer-lavf-o` option.
+- Configures FFmpeg MOV demuxer option `use_mfra_for=pts` at libmpv initialization. For fragmented MP4 files, FFmpeg can then use a valid trailing `mfra/tfra` random-access index when available.
 - When a valid and consistent trailing `mfra/tfra` random-access index exists, FFmpeg can use it to locate movie fragments instead of scanning all fragments to establish seek points. Files without a usable index retain the normal demuxer fallback.
 - The original media file is opened directly; no rewrite, remux, re-encode, or playback copy is created.
 - Keeps the 0.2.88 exact mouse-seek command, AMD D3D11 renderer, AMD software decode policy, WASAPI, timestamps and cache values unchanged.
