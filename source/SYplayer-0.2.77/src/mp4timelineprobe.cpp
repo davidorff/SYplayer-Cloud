@@ -15,6 +15,12 @@ constexpr qint64 kMaximumMoofBytes = 16 * 1024 * 1024;
 constexpr int kMaximumTopLevelBoxes = 2000000;
 constexpr int kMaximumDeferredMoofs = 4096;
 
+quint16 readU16(const QByteArray& bytes, int offset) {
+    if (offset < 0 || offset > bytes.size() - 2) return 0;
+    const auto* p = reinterpret_cast<const uchar*>(bytes.constData() + offset);
+    return (quint16(p[0]) << 8) | quint16(p[1]);
+}
+
 quint32 readU32(const QByteArray& bytes, int offset) {
     if (offset < 0 || offset > bytes.size() - 4) return 0;
     const auto* p = reinterpret_cast<const uchar*>(bytes.constData() + offset);
@@ -121,6 +127,11 @@ struct TrackInfo {
     quint64 lastDecodeEndTicks = 0;
     bool startEpochClosed = false;
     int timestampResetCount = 0;
+    quint32 defaultSampleFlags = 0;
+    bool hasDefaultSampleFlags = false;
+    quint64 videoSampleCount = 0;
+    quint64 videoSampleFlagsKnownCount = 0;
+    QVector<double> videoSyncPresentationTimes;
 };
 
 bool parseTrackBox(const QByteArray& moov, const MemoryBox& trak,
@@ -181,6 +192,7 @@ void parseMovieBox(const QByteArray& moov, QMap<quint32, TrackInfo>* tracks) {
         return;
 
     QMap<quint32, quint32> defaultDurations;
+    QMap<quint32, quint32> defaultSampleFlags;
     int cursor = root.payload;
     while (cursor < root.end) {
         MemoryBox child;
@@ -201,8 +213,12 @@ void parseMovieBox(const QByteArray& moov, QMap<quint32, TrackInfo>* tracks) {
                     continue;
                 const quint32 trackId = readU32(moov, mvexChild.payload + 4);
                 const quint32 defaultDuration = readU32(moov, mvexChild.payload + 12);
-                if (trackId != 0 && defaultDuration != 0)
-                    defaultDurations.insert(trackId, defaultDuration);
+                const quint32 sampleFlags = readU32(moov, mvexChild.payload + 20);
+                if (trackId != 0) {
+                    if (defaultDuration != 0)
+                        defaultDurations.insert(trackId, defaultDuration);
+                    defaultSampleFlags.insert(trackId, sampleFlags);
+                }
             }
         }
     }
@@ -211,6 +227,10 @@ void parseMovieBox(const QByteArray& moov, QMap<quint32, TrackInfo>* tracks) {
         const quint32 duration = defaultDurations.value(it.key(), 0);
         if (it->defaultSampleDuration == 0)
             it->defaultSampleDuration = duration;
+        if (defaultSampleFlags.contains(it.key())) {
+            it->defaultSampleFlags = defaultSampleFlags.value(it.key());
+            it->hasDefaultSampleFlags = true;
+        }
     }
 }
 
@@ -245,6 +265,8 @@ void parseTrackFragment(const QByteArray& moof, const MemoryBox& traf,
     if (!tracks) return;
     quint32 trackId = 0;
     quint32 defaultDuration = 0;
+    quint32 tfhdDefaultFlags = 0;
+    bool hasTfhdDefaultFlags = false;
     quint64 decodeTime = 0;
     bool hasDecodeTime = false;
     QVector<MemoryBox> truns;
@@ -264,8 +286,16 @@ void parseTrackFragment(const QByteArray& moof, const MemoryBox& traf,
             if (flags & 0x000001) optional += 8; // base_data_offset
             if (flags & 0x000002) optional += 4; // sample_description_index
             if (flags & 0x000008) {              // default_sample_duration
-                if (optional <= child.end - 4)
-                    defaultDuration = readU32(moof, optional);
+                if (optional > child.end - 4) continue;
+                defaultDuration = readU32(moof, optional);
+                optional += 4;
+            }
+            if (flags & 0x000010) optional += 4; // default_sample_size
+            if (flags & 0x000020) {              // default_sample_flags
+                if (optional <= child.end - 4) {
+                    tfhdDefaultFlags = readU32(moof, optional);
+                    hasTfhdDefaultFlags = true;
+                }
             }
         } else if (child.type == QByteArrayLiteral("tfdt")) {
             if (child.end - child.payload < 8) continue;
@@ -306,7 +336,14 @@ void parseTrackFragment(const QByteArray& moof, const MemoryBox& traf,
         const quint32 sampleCount = readU32(moof, trun.payload + 4);
         int sampleCursor = trun.payload + 8;
         if (flags & 0x000001) sampleCursor += 4; // data_offset
-        if (flags & 0x000004) sampleCursor += 4; // first_sample_flags
+        quint32 firstSampleFlags = 0;
+        bool hasFirstSampleFlags = false;
+        if (flags & 0x000004) {
+            if (sampleCursor > trun.end - 4) break;
+            firstSampleFlags = readU32(moof, sampleCursor);
+            hasFirstSampleFlags = true;
+            sampleCursor += 4;
+        }
         if (sampleCursor > trun.end) break;
 
         for (quint32 sample = 0; sample < sampleCount; ++sample) {
@@ -317,7 +354,23 @@ void parseTrackFragment(const QByteArray& moof, const MemoryBox& traf,
                 sampleCursor += 4;
             }
             if (flags & 0x000200) sampleCursor += 4; // sample_size
-            if (flags & 0x000400) sampleCursor += 4; // sample_flags
+            quint32 sampleFlags = 0;
+            bool sampleFlagsKnown = false;
+            if (flags & 0x000400) {
+                if (sampleCursor > trun.end - 4) break;
+                sampleFlags = readU32(moof, sampleCursor);
+                sampleFlagsKnown = true;
+                sampleCursor += 4;
+            } else if (sample == 0 && hasFirstSampleFlags) {
+                sampleFlags = firstSampleFlags;
+                sampleFlagsKnown = true;
+            } else if (hasTfhdDefaultFlags) {
+                sampleFlags = tfhdDefaultFlags;
+                sampleFlagsKnown = true;
+            } else if (trackIt->hasDefaultSampleFlags) {
+                sampleFlags = trackIt->defaultSampleFlags;
+                sampleFlagsKnown = true;
+            }
 
             qint64 compositionOffset = 0;
             if (flags & 0x000800) {
@@ -332,12 +385,62 @@ void parseTrackFragment(const QByteArray& moof, const MemoryBox& traf,
 
             recordSample(&trackIt.value(), decodeTime, compositionOffset, duration,
                          includeInStartEpoch);
+            if (trackIt->handler == QByteArrayLiteral("vide") && includeInStartEpoch) {
+                ++trackIt->videoSampleCount;
+                if (sampleFlagsKnown) {
+                    ++trackIt->videoSampleFlagsKnownCount;
+                    const bool isNonSync = (sampleFlags & 0x00010000u) != 0;
+                    const quint32 sampleDependsOn = (sampleFlags >> 24) & 0x3u;
+                    if (!isNonSync && sampleDependsOn != 1u) {
+                        const double pts = static_cast<double>(
+                            (static_cast<long double>(decodeTime) +
+                             static_cast<long double>(compositionOffset)) /
+                            trackIt->timescale);
+                        if (std::isfinite(pts))
+                            trackIt->videoSyncPresentationTimes.push_back(pts);
+                    }
+                }
+            }
             if (duration > 0) decodeTime += duration;
         }
     }
     if (!trackIt->hasDecodeEnd || decodeTime > trackIt->lastDecodeEndTicks)
         trackIt->lastDecodeEndTicks = decodeTime;
     trackIt->hasDecodeEnd = true;
+}
+
+void parseSegmentIndexBox(const QByteArray& sidx,
+                           int* referenceCount, int* indirectReferenceCount) {
+    if (!referenceCount || !indirectReferenceCount || sidx.size() < 8) return;
+    MemoryBox root;
+    int rootCursor = 0;
+    if (!nextMemoryBox(sidx, rootCursor, sidx.size(), &root) ||
+        root.type != QByteArrayLiteral("sidx") ||
+        root.end - root.payload < 20)
+        return;
+
+    const quint8 version = quint8(sidx.at(root.payload));
+    int cursor = root.payload + 12; // FullBox + reference_ID + timescale
+    if (version == 0) {
+        cursor += 8; // earliest_presentation_time + first_offset
+    } else if (version == 1) {
+        cursor += 16;
+    } else {
+        return;
+    }
+    if (cursor > root.end - 4) return;
+    cursor += 2; // reserved
+    const quint16 entryCount = readU16(sidx, cursor);
+    cursor += 2;
+    if (entryCount > (root.end - cursor) / 12) return;
+
+    for (quint16 i = 0; i < entryCount; ++i) {
+        const quint32 reference = readU32(sidx, cursor);
+        if (reference & 0x80000000u)
+            ++(*indirectReferenceCount);
+        ++(*referenceCount);
+        cursor += 12; // referenced_size, subsegment_duration, SAP fields
+    }
 }
 
 void parseMovieRandomAccessBox(const QByteArray& mfra,
@@ -418,6 +521,12 @@ FragmentedMp4TimelineInfo probeFragmentedMp4Timeline(const QString& path) {
             } else if (moofsBeforeMoov.size() < kMaximumDeferredMoofs) {
                 moofsBeforeMoov.push_back(box);
             }
+        } else if (box.type == QByteArrayLiteral("sidx")) {
+            ++result.sidxBoxCount;
+            QByteArray bytes;
+            if (readWholeBox(file, box, kMaximumMoovBytes, &bytes))
+                parseSegmentIndexBox(bytes, &result.sidxReferenceCount,
+                                     &result.sidxIndirectReferenceCount);
         } else if (box.type == QByteArrayLiteral("mfra")) {
             result.mfraPresent = true;
             QByteArray bytes;
@@ -464,6 +573,18 @@ FragmentedMp4TimelineInfo probeFragmentedMp4Timeline(const QString& path) {
             hasEnd = true;
         }
         result.timestampResetCount += track.timestampResetCount;
+        if (track.handler == QByteArrayLiteral("vide")) {
+            result.videoSampleCount += track.videoSampleCount;
+            result.videoSampleFlagsKnownCount += track.videoSampleFlagsKnownCount;
+            QVector<double> syncTimes = track.videoSyncPresentationTimes;
+            std::sort(syncTimes.begin(), syncTimes.end());
+            result.videoSyncSampleCount += static_cast<quint64>(syncTimes.size());
+            for (int index = 1; index < syncTimes.size(); ++index) {
+                const double gap = syncTimes.at(index) - syncTimes.at(index - 1);
+                if (std::isfinite(gap) && gap > result.maxVideoSyncGapSeconds)
+                    result.maxVideoSyncGapSeconds = gap;
+            }
+        }
     }
 
     result.mediaTrackCount = tracksWithSamples;
