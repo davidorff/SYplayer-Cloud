@@ -58,4 +58,26 @@ if(BUILD_TESTING)
         NAME Mp4EditListTkhdOneTickRegression
         COMMAND SYplayerMp4EditListRegression
     )
+
+    add_executable(SYplayerMp4TimelineProbeRegression
+        tests/mp4_timeline_probe_sidx_keyframe_test.cpp
+        src/mp4timelineprobe.cpp
+        src/mp4timelineprobe.h
+    )
+    target_include_directories(SYplayerMp4TimelineProbeRegression PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    )
+    target_link_libraries(SYplayerMp4TimelineProbeRegression PRIVATE Qt6::Core)
+    target_compile_definitions(SYplayerMp4TimelineProbeRegression PRIVATE
+        UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
+    )
+    if(MSVC)
+        target_compile_options(SYplayerMp4TimelineProbeRegression PRIVATE
+            /W4 /permissive- /EHsc /utf-8
+        )
+    endif()
+    add_test(
+        NAME Mp4TimelineProbeSidxKeyframeRegression
+        COMMAND SYplayerMp4TimelineProbeRegression
+    )
 endif()
