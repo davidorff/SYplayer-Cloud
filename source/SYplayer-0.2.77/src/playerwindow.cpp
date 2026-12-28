@@ -1230,10 +1230,10 @@ void PlayerWindow::applyPreparedPlayback(const PlaybackPreparationResult& result
                 {QStringLiteral("sidx_box_count"), mp4Timeline.sidxBoxCount},
                 {QStringLiteral("sidx_reference_count"), mp4Timeline.sidxReferenceCount},
                 {QStringLiteral("sidx_indirect_reference_count"), mp4Timeline.sidxIndirectReferenceCount},
-                {QStringLiteral("video_sample_count"), static_cast<double>(mp4Timeline.videoSampleCount)},
-                {QStringLiteral("video_sample_flags_known_count"), static_cast<double>(mp4Timeline.videoSampleFlagsKnownCount)},
-                {QStringLiteral("video_sync_sample_count"), static_cast<double>(mp4Timeline.videoSyncSampleCount)},
-                {QStringLiteral("max_video_sync_gap_sec"), mp4Timeline.maxVideoSyncGapSeconds},
+                {QStringLiteral("video_sample_count_first_epoch"), static_cast<double>(mp4Timeline.videoSampleCount)},
+                {QStringLiteral("video_sample_flags_known_count_first_epoch"), static_cast<double>(mp4Timeline.videoSampleFlagsKnownCount)},
+                {QStringLiteral("video_sync_sample_count_first_epoch"), static_cast<double>(mp4Timeline.videoSyncSampleCount)},
+                {QStringLiteral("max_video_sync_gap_first_epoch_sec"), mp4Timeline.maxVideoSyncGapSeconds},
                 {QStringLiteral("timestamp_reset_count"), mp4Timeline.timestampResetCount}
             });
     }
