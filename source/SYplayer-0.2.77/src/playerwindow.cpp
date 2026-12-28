@@ -658,11 +658,9 @@ PlayerWindow::PlayerWindow(QWidget* parent, const QString& settingsFilePath) : Q
     connect(&mpv_, &MpvEngine::playbackRestarted, this, [this] {
         if (seekCommitDiagnosticPending_) {
             const double actualPosition = mpv_.timePosition();
-            seekSyncDiagnosticTimer_.stop();
-            seekSyncDiagnosticSampleIndex_ = 0;
-            seekSyncDiagnosticSamplesRemaining_ = 80;
             seekSyncDiagnosticRestartElapsedMs_ = seekCommitDiagnosticClock_.isValid()
                 ? seekCommitDiagnosticClock_.elapsed() : -1;
+            seekSyncDiagnosticRestartSeen_ = true;
             logPlaybackTimelineDiagnostic(QStringLiteral("seekbar_playback_restart"), currentPath_, {
                 {QStringLiteral("seek_sequence"), static_cast<double>(seekDiagnosticSequence_)},
                 {QStringLiteral("target_sec"), seekCommitDiagnosticTarget_},
@@ -674,7 +672,6 @@ PlayerWindow::PlayerWindow(QWidget* parent, const QString& settingsFilePath) : Q
             });
             seekCommitDiagnosticPending_ = false;
             seekCommitDiagnosticTarget_ = -1.0;
-            seekSyncDiagnosticTimer_.start();
         }
         if (!firstPlaybackRestartLogged_ && mpvFileReady_) {
             firstPlaybackRestartLogged_ = true;
@@ -788,13 +785,15 @@ PlayerWindow::PlayerWindow(QWidget* parent, const QString& settingsFilePath) : Q
         ++seekSyncDiagnosticSampleIndex_;
         const qint64 sinceCommitMs = seekCommitDiagnosticClock_.isValid()
             ? seekCommitDiagnosticClock_.elapsed() : -1;
-        const qint64 sinceRestartMs = sinceCommitMs >= 0 && seekSyncDiagnosticRestartElapsedMs_ >= 0
+        const qint64 sinceRestartMs = seekSyncDiagnosticRestartSeen_ && sinceCommitMs >= 0 && seekSyncDiagnosticRestartElapsedMs_ >= 0
             ? sinceCommitMs - seekSyncDiagnosticRestartElapsedMs_ : -1;
         logPlaybackTimelineDiagnostic(QStringLiteral("seekbar_sync_sample"), currentPath_, {
             {QStringLiteral("seek_sequence"), static_cast<double>(seekDiagnosticSequence_)},
             {QStringLiteral("sample_index"), seekSyncDiagnosticSampleIndex_},
             {QStringLiteral("since_commit_ms"), sinceCommitMs},
             {QStringLiteral("since_restart_ms"), sinceRestartMs},
+            {QStringLiteral("restart_seen"), seekSyncDiagnosticRestartSeen_},
+            {QStringLiteral("phase"), seekSyncDiagnosticRestartSeen_ ? QStringLiteral("after_playback_restart") : QStringLiteral("waiting_for_playback_restart")},
             {QStringLiteral("mpv_sync"), mpv_.syncDiagnosticSnapshot()}
         });
         --seekSyncDiagnosticSamplesRemaining_;
@@ -1498,7 +1497,10 @@ void PlayerWindow::seekReleased(){
         // A keyframe-only seek can restart audio and video from different
         // decode positions on fragmented MP4 sources.
         seekSyncDiagnosticTimer_.stop();
-        seekSyncDiagnosticSamplesRemaining_ = 0;
+        seekSyncDiagnosticSampleIndex_ = 0;
+        seekSyncDiagnosticSamplesRemaining_ = 100;
+        seekSyncDiagnosticRestartElapsedMs_ = -1;
+        seekSyncDiagnosticRestartSeen_ = false;
         seekSyncDiagnosticPath_ = currentPath_;
         ++seekDiagnosticSequence_;
         seekCommitDiagnosticTarget_ = target;
@@ -1514,7 +1516,17 @@ void PlayerWindow::seekReleased(){
             {QStringLiteral("preview_move_count"), seekPreviewMoveCount_},
             {QStringLiteral("seek_sequence"), static_cast<double>(seekDiagnosticSequence_)}
         });
+        // Start collecting before dispatching the seek so samples can capture the
+        // pending-demux/decoder interval as well as the post-restart timeline.
+        seekSyncDiagnosticTimer_.start();
+        QElapsedTimer seekCommandClock;
+        seekCommandClock.start();
         mpv_.seekAbsolute(target);
+        logPlaybackTimelineDiagnostic(QStringLiteral("seekbar_command_return"), currentPath_, {
+            {QStringLiteral("seek_sequence"), static_cast<double>(seekDiagnosticSequence_)},
+            {QStringLiteral("command_call_ms"), seekCommandClock.elapsed()},
+            {QStringLiteral("since_commit_ms"), seekCommitDiagnosticClock_.elapsed()}
+        });
         showSeekOsd("이동",target);
     }
     seeking_=false;

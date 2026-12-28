@@ -178,6 +178,7 @@ private:
     int seekSyncDiagnosticSampleIndex_ = 0;
     int seekSyncDiagnosticSamplesRemaining_ = 0;
     qint64 seekSyncDiagnosticRestartElapsedMs_ = -1;
+    bool seekSyncDiagnosticRestartSeen_ = false;
     QString seekSyncDiagnosticPath_;
     bool lastNavigationWasNext_ = true;
     bool firstPlaybackRestartLogged_ = false;

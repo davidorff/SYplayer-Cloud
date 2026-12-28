@@ -551,21 +551,39 @@ QJsonObject MpvEngine::syncDiagnosticSnapshot() const {
     const int pausedValue = getFlag("pause", -1);
 
     QJsonObject snapshot;
+    const auto flag = [this](const char* property) -> QJsonValue {
+        const int value = getFlag(property, -1);
+        return value < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(value != 0);
+    };
     snapshot.insert(QStringLiteral("time_pos_sec"), real("time-pos"));
     snapshot.insert(QStringLiteral("audio_pts_sec"), real("audio-pts"));
     snapshot.insert(QStringLiteral("avsync_sec"), real("avsync"));
     snapshot.insert(QStringLiteral("total_avsync_change_sec"), real("total-avsync-change"));
     snapshot.insert(QStringLiteral("vo_presentation_delay_sec"), real("vo-presentation-delay"));
     snapshot.insert(QStringLiteral("audio_delay_sec"), real("audio-delay"));
+    snapshot.insert(QStringLiteral("demuxer_cache_duration_sec"), real("demuxer-cache-duration"));
+    snapshot.insert(QStringLiteral("demuxer_cache_time_sec"), real("demuxer-cache-time"));
+    snapshot.insert(QStringLiteral("estimated_video_fps"), real("estimated-vf-fps"));
+    snapshot.insert(QStringLiteral("video_track_demux_fps"), real("current-tracks/video/demux-fps"));
     snapshot.insert(QStringLiteral("decoder_frame_drop_count"), counter("decoder-frame-drop-count"));
     snapshot.insert(QStringLiteral("vo_frame_drop_count"), counter("frame-drop-count"));
     snapshot.insert(QStringLiteral("vo_delayed_frame_count"), counter("vo-delayed-frame-count"));
+    snapshot.insert(QStringLiteral("stream_pos_bytes"), counter("stream-pos"));
     snapshot.insert(QStringLiteral("hwdec_current"), getString("hwdec-current"));
     snapshot.insert(QStringLiteral("hwdec_interop"), getString("hwdec-interop"));
-    snapshot.insert(QStringLiteral("video_codec"), getString("video-codec-name"));
-    snapshot.insert(QStringLiteral("audio_codec"), getString("audio-codec-name"));
+    snapshot.insert(QStringLiteral("video_codec"), getString("current-tracks/video/codec"));
+    snapshot.insert(QStringLiteral("video_codec_profile"), getString("current-tracks/video/codec-profile"));
+    snapshot.insert(QStringLiteral("video_decoder"), getString("current-tracks/video/decoder"));
+    snapshot.insert(QStringLiteral("video_decoder_desc"), getString("current-tracks/video/decoder-desc"));
+    snapshot.insert(QStringLiteral("video_format"), getString("current-tracks/video/format-name"));
+    snapshot.insert(QStringLiteral("video_frame_picture_type"), getString("video-frame-info/picture-type"));
+    snapshot.insert(QStringLiteral("audio_codec"), getString("current-tracks/audio/codec"));
     snapshot.insert(QStringLiteral("audio_output_driver"), getString("current-ao"));
     snapshot.insert(QStringLiteral("video_sync_mode"), getString("video-sync"));
+    snapshot.insert(QStringLiteral("seeking"), flag("seeking"));
+    snapshot.insert(QStringLiteral("paused_for_cache"), flag("paused-for-cache"));
+    snapshot.insert(QStringLiteral("demuxer_cache_idle"), flag("demuxer-cache-idle"));
+    snapshot.insert(QStringLiteral("vo_configured"), flag("vo-configured"));
     snapshot.insert(QStringLiteral("paused"), pausedValue < 0
         ? QJsonValue(QJsonValue::Null) : QJsonValue(pausedValue != 0));
     return snapshot;
