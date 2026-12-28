@@ -65,7 +65,6 @@ private slots:
     void updatePlayback();
     void seekReleased();
     void seekPreviewMoved(int value);
-    void sendPendingSeekPreview();
     void setVolumeFromSlider(int value);
     void showSeekOsd(const QString& direction,double target);
     void seekByOffset(double seconds);
@@ -152,7 +151,6 @@ private:
     QTimer mpvEventTimer_;
     QTimer osdTimer_;
     QTimer seekCoalesceTimer_;
-    QTimer seekPreviewTimer_;
     QTimer controlsTimer_;
     QTimer cursorIdleTimer_;
     QTimer settingsSaveTimer_;
@@ -198,8 +196,6 @@ private:
     bool playbackEndHandled_ = false;
     bool seeking_ = false;
     bool seekSliderMoved_ = false;
-    double pendingSeekPreviewTarget_ = -1.0;
-    double lastSeekPreviewCommandTarget_ = -1.0;
     bool loaded_ = false;
     bool fullscreen_ = false;
     bool controlsHidden_ = false;
