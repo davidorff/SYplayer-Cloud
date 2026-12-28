@@ -60,4 +60,7 @@ assert 'setOption("demuxer-max-back-bytes", "8MiB", attemptError)' in engine
 assert "result.playbackPath = sourcePath;" in player
 assert "prepareFragmentedMp4PlaybackPath(" not in player
 
+assert "Mp4TimelineProbeSidxKeyframeRegression" in cmake
+assert "mp4_timeline_probe_sidx_keyframe_test.cpp" in cmake
+
 print("SYPLAYER_V0290_SIDX_KEYFRAME_DIAGNOSTICS=PASS")
