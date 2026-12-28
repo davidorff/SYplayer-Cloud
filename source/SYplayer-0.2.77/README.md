@@ -61,6 +61,6 @@ See `BUILD_STATUS.md` and `third_party/mpv/README-LGPL.md`.
 ## 0.2.90 fragmented MP4 seek diagnostics
 - Keeps the 0.2.89 exact mouse-seek path and all playback/decoder/audio/cache options unchanged.
 - Extends the read-only MP4 scan to count top-level `sidx` boxes and indexed references, alongside the existing `mfra/tfra` counts.
-- Parses `trex`, `tfhd`, and `trun` sample flags to estimate the number of video samples with known sync flags, the count of sync samples, and the maximum presentation-time gap between consecutive sync samples in the first timestamp epoch.
+- Parses `trex`, `tfhd`, and `trun` sample flags to estimate the number of video samples and samples with known flags in the first timestamp epoch, the count of sync samples, and the maximum presentation-time gap between consecutive sync samples in that epoch.
 - Logs these metrics as `fragmented_mp4_index_probe` fields. This distinguishes missing container indexes from sparse/unknown video random-access points before changing the seek algorithm.
 - Does not modify, copy, remux, or re-encode the original media.
