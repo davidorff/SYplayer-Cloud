@@ -656,18 +656,22 @@ PlayerWindow::PlayerWindow(QWidget* parent, const QString& settingsFilePath) : Q
     });
     connect(&mpv_, &MpvEngine::playbackEnded, this, &PlayerWindow::handlePlaybackEnded);
     connect(&mpv_, &MpvEngine::playbackRestarted, this, [this] {
+        const QJsonObject diagnosticSnapshot = mpv_.syncDiagnosticSnapshot();
+        const QJsonValue actualPositionValue = diagnosticSnapshot.value(QStringLiteral("time_pos_sec"));
+        const QJsonValue positionErrorValue = actualPositionValue.isDouble()
+            ? QJsonValue(actualPositionValue.toDouble() - seekCommitDiagnosticTarget_)
+            : QJsonValue(QJsonValue::Null);
         if (seekCommitDiagnosticPending_) {
-            const double actualPosition = mpv_.timePosition();
             seekSyncDiagnosticRestartElapsedMs_ = seekCommitDiagnosticClock_.isValid()
                 ? seekCommitDiagnosticClock_.elapsed() : -1;
             seekSyncDiagnosticRestartSeen_ = true;
             logPlaybackTimelineDiagnostic(QStringLiteral("seekbar_playback_restart"), currentPath_, {
                 {QStringLiteral("seek_sequence"), static_cast<double>(seekDiagnosticSequence_)},
                 {QStringLiteral("target_sec"), seekCommitDiagnosticTarget_},
-                {QStringLiteral("actual_position_sec"), actualPosition},
-                {QStringLiteral("position_error_sec"), actualPosition - seekCommitDiagnosticTarget_},
+                {QStringLiteral("actual_position_sec"), actualPositionValue},
+                {QStringLiteral("position_error_sec"), positionErrorValue},
                 {QStringLiteral("commit_to_restart_ms"), seekSyncDiagnosticRestartElapsedMs_},
-                {QStringLiteral("mpv_sync"), mpv_.syncDiagnosticSnapshot()},
+                {QStringLiteral("mpv_sync"), diagnosticSnapshot},
                 {QStringLiteral("note"), QStringLiteral("MPV playback-restart event; not proof of compositor-presented frame")}
             });
             seekCommitDiagnosticPending_ = false;
@@ -685,7 +689,7 @@ PlayerWindow::PlayerWindow(QWidget* parent, const QString& settingsFilePath) : Q
         if (loaded_ && mpvFileReady_ && !playbackTimestampModeResolved_)
             resolvePlaybackTimelineMode();
         if (!seekOsdAwaitingActual_ || !loaded_ || !mpv_.isReady() || !osd_) return;
-        const double actualPosition = mpv_.timePosition();
+        const double actualPosition = actualPositionValue.toDouble(-1.0);
         if (std::isfinite(actualPosition) && actualPosition >= 0.0)
             updateSeekOsdActual(actualPosition);
     });
@@ -774,7 +778,7 @@ PlayerWindow::PlayerWindow(QWidget* parent, const QString& settingsFilePath) : Q
         if (mpv_.isReady()) mpv_.pollEvents();
     });
     seekSyncDiagnosticTimer_.setTimerType(Qt::PreciseTimer);
-    seekSyncDiagnosticTimer_.setInterval(100);
+    seekSyncDiagnosticTimer_.setInterval(250);
     connect(&seekSyncDiagnosticTimer_, &QTimer::timeout, this, [this] {
         if (seekSyncDiagnosticSamplesRemaining_ <= 0 || !mpv_.isReady() ||
             currentPath_.isEmpty() || currentPath_ != seekSyncDiagnosticPath_) {
@@ -1498,7 +1502,7 @@ void PlayerWindow::seekReleased(){
         // decode positions on fragmented MP4 sources.
         seekSyncDiagnosticTimer_.stop();
         seekSyncDiagnosticSampleIndex_ = 0;
-        seekSyncDiagnosticSamplesRemaining_ = 100;
+        seekSyncDiagnosticSamplesRemaining_ = 40;
         seekSyncDiagnosticRestartElapsedMs_ = -1;
         seekSyncDiagnosticRestartSeen_ = false;
         seekSyncDiagnosticPath_ = currentPath_;

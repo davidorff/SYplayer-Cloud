@@ -12,6 +12,7 @@ static_assert(MPV_CLIENT_API_VERSION == MPV_MAKE_VERSION(2, 6), "SYplayer requir
 #include <string>
 #include <cmath>
 #include <limits>
+#include <cstring>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -23,6 +24,40 @@ DLL_DIRECTORY_COOKIE g_mpvDllDirectoryCookie = nullptr;
 // Use the official mpv 0.42.0 enum values from <mpv/client.h> directly.
 struct MpvEvent { int eventId; int error; std::uint64_t replyUserdata; void* data; };
 struct MpvEventEndFile { int reason; int error; std::uint64_t playlistEntryId; std::uint64_t playlistInsertId; };
+
+struct SyncDiagnosticProperty { const char* property; const char* key; int format; };
+const SyncDiagnosticProperty kSyncDiagnosticProperties[] = {
+    {"time-pos", "time_pos_sec", MPV_FORMAT_DOUBLE},
+    {"audio-pts", "audio_pts_sec", MPV_FORMAT_DOUBLE},
+    {"avsync", "avsync_sec", MPV_FORMAT_DOUBLE},
+    {"total-avsync-change", "total_avsync_change_sec", MPV_FORMAT_DOUBLE},
+    {"vo-presentation-delay", "vo_presentation_delay_sec", MPV_FORMAT_DOUBLE},
+    {"audio-delay", "audio_delay_sec", MPV_FORMAT_DOUBLE},
+    {"demuxer-cache-duration", "demuxer_cache_duration_sec", MPV_FORMAT_DOUBLE},
+    {"demuxer-cache-time", "demuxer_cache_time_sec", MPV_FORMAT_DOUBLE},
+    {"estimated-vf-fps", "estimated_video_fps", MPV_FORMAT_DOUBLE},
+    {"current-tracks/video/demux-fps", "video_track_demux_fps", MPV_FORMAT_DOUBLE},
+    {"decoder-frame-drop-count", "decoder_frame_drop_count", MPV_FORMAT_INT64},
+    {"frame-drop-count", "vo_frame_drop_count", MPV_FORMAT_INT64},
+    {"vo-delayed-frame-count", "vo_delayed_frame_count", MPV_FORMAT_INT64},
+    {"stream-pos", "stream_pos_bytes", MPV_FORMAT_INT64},
+    {"hwdec-current", "hwdec_current", MPV_FORMAT_STRING},
+    {"hwdec-interop", "hwdec_interop", MPV_FORMAT_STRING},
+    {"current-tracks/video/codec", "video_codec", MPV_FORMAT_STRING},
+    {"current-tracks/video/codec-profile", "video_codec_profile", MPV_FORMAT_STRING},
+    {"current-tracks/video/decoder", "video_decoder", MPV_FORMAT_STRING},
+    {"current-tracks/video/decoder-desc", "video_decoder_desc", MPV_FORMAT_STRING},
+    {"current-tracks/video/format-name", "video_format", MPV_FORMAT_STRING},
+    {"video-frame-info/picture-type", "video_frame_picture_type", MPV_FORMAT_STRING},
+    {"current-tracks/audio/codec", "audio_codec", MPV_FORMAT_STRING},
+    {"current-ao", "audio_output_driver", MPV_FORMAT_STRING},
+    {"video-sync", "video_sync_mode", MPV_FORMAT_STRING},
+    {"seeking", "seeking", MPV_FORMAT_FLAG},
+    {"paused-for-cache", "paused_for_cache", MPV_FORMAT_FLAG},
+    {"demuxer-cache-idle", "demuxer_cache_idle", MPV_FORMAT_FLAG},
+    {"vo-configured", "vo_configured", MPV_FORMAT_FLAG},
+    {"pause", "paused", MPV_FORMAT_FLAG}
+};
 }
 
 MpvEngine::MpvEngine(QObject* parent) : QObject(parent), library_() {
@@ -46,7 +81,7 @@ MpvEngine::~MpvEngine() {
 bool MpvEngine::resolve(QString* error) {
     const QStringList names = {"mpv_create", "mpv_initialize", "mpv_terminate_destroy", "mpv_set_option_string",
         "mpv_set_property_string", "mpv_get_property", "mpv_get_property_string", "mpv_set_property",
-        "mpv_command", "mpv_command_async", "mpv_free", "mpv_free_node_contents", "mpv_wait_event"};
+        "mpv_command", "mpv_command_async", "mpv_free", "mpv_free_node_contents", "mpv_wait_event", "mpv_observe_property"};
     for (const auto& n : names) if (!library_.resolve(n.toLatin1().constData())) {
         if (error) *error = QStringLiteral("libmpv API를 찾을 수 없습니다: %1").arg(n);
         return false;
@@ -64,6 +99,7 @@ bool MpvEngine::resolve(QString* error) {
     free_ = reinterpret_cast<FreeFn>(library_.resolve("mpv_free"));
     freeNode_ = reinterpret_cast<FreeNodeFn>(library_.resolve("mpv_free_node_contents"));
     waitEvent_ = reinterpret_cast<WaitEventFn>(library_.resolve("mpv_wait_event"));
+    observeProperty_ = reinterpret_cast<ObservePropertyFn>(library_.resolve("mpv_observe_property"));
     return true;
 }
 
@@ -136,6 +172,7 @@ bool MpvEngine::initialize(quintptr videoWindowId, const QString& libraryPath, Q
         if (error) *error = QStringLiteral("libmpv 초기화 실패 (%1)").arg(rc);
         terminate_(handle_); handle_ = nullptr; return false;
     }
+    registerSyncDiagnosticObservers();
     if (!registerKeyboardSeekBindings(error)) {
         terminate_(handle_); handle_ = nullptr; return false;
     }
@@ -538,55 +575,60 @@ std::int64_t MpvEngine::getInt64(const char* property, std::int64_t fallback) co
     return getProperty_(handle_, property, MPV_FORMAT_INT64, &value) < 0 ? fallback : value;
 }
 
-QJsonObject MpvEngine::syncDiagnosticSnapshot() const {
-    const auto real = [this](const char* property) -> QJsonValue {
-        const double value = getDouble(property, std::numeric_limits<double>::quiet_NaN());
-        return std::isfinite(value) ? QJsonValue(value) : QJsonValue(QJsonValue::Null);
-    };
-    const auto counter = [this](const char* property) -> QJsonValue {
-        const std::int64_t value = getInt64(property, -1);
-        return value >= 0 ? QJsonValue(static_cast<double>(value))
-                          : QJsonValue(QJsonValue::Null);
-    };
-    const int pausedValue = getFlag("pause", -1);
+void MpvEngine::registerSyncDiagnosticObservers() {
+    syncDiagnosticSnapshotCache_ = QJsonObject{};
+    int registered = 0;
+    const int total = static_cast<int>(sizeof(kSyncDiagnosticProperties) / sizeof(kSyncDiagnosticProperties[0]));
+    for (const auto& property : kSyncDiagnosticProperties) {
+        syncDiagnosticSnapshotCache_.insert(QString::fromLatin1(property.key), QJsonValue(QJsonValue::Null));
+        const int rc = observeProperty_(handle_, 0, property.property, property.format);
+        if (rc >= 0) {
+            ++registered;
+        } else {
+            qWarning() << "MPV diagnostic property observer unavailable:"
+                       << property.property << "error:" << rc;
+        }
+    }
+    syncDiagnosticSnapshotCache_.insert(QStringLiteral("observer_registered_count"), registered);
+    syncDiagnosticSnapshotCache_.insert(QStringLiteral("observer_total_count"), total);
+    qInfo() << "MPV non-blocking diagnostic observers:" << registered << "/" << total;
+}
 
-    QJsonObject snapshot;
-    const auto flag = [this](const char* property) -> QJsonValue {
-        const int value = getFlag(property, -1);
-        return value < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(value != 0);
-    };
-    snapshot.insert(QStringLiteral("time_pos_sec"), real("time-pos"));
-    snapshot.insert(QStringLiteral("audio_pts_sec"), real("audio-pts"));
-    snapshot.insert(QStringLiteral("avsync_sec"), real("avsync"));
-    snapshot.insert(QStringLiteral("total_avsync_change_sec"), real("total-avsync-change"));
-    snapshot.insert(QStringLiteral("vo_presentation_delay_sec"), real("vo-presentation-delay"));
-    snapshot.insert(QStringLiteral("audio_delay_sec"), real("audio-delay"));
-    snapshot.insert(QStringLiteral("demuxer_cache_duration_sec"), real("demuxer-cache-duration"));
-    snapshot.insert(QStringLiteral("demuxer_cache_time_sec"), real("demuxer-cache-time"));
-    snapshot.insert(QStringLiteral("estimated_video_fps"), real("estimated-vf-fps"));
-    snapshot.insert(QStringLiteral("video_track_demux_fps"), real("current-tracks/video/demux-fps"));
-    snapshot.insert(QStringLiteral("decoder_frame_drop_count"), counter("decoder-frame-drop-count"));
-    snapshot.insert(QStringLiteral("vo_frame_drop_count"), counter("frame-drop-count"));
-    snapshot.insert(QStringLiteral("vo_delayed_frame_count"), counter("vo-delayed-frame-count"));
-    snapshot.insert(QStringLiteral("stream_pos_bytes"), counter("stream-pos"));
-    snapshot.insert(QStringLiteral("hwdec_current"), getString("hwdec-current"));
-    snapshot.insert(QStringLiteral("hwdec_interop"), getString("hwdec-interop"));
-    snapshot.insert(QStringLiteral("video_codec"), getString("current-tracks/video/codec"));
-    snapshot.insert(QStringLiteral("video_codec_profile"), getString("current-tracks/video/codec-profile"));
-    snapshot.insert(QStringLiteral("video_decoder"), getString("current-tracks/video/decoder"));
-    snapshot.insert(QStringLiteral("video_decoder_desc"), getString("current-tracks/video/decoder-desc"));
-    snapshot.insert(QStringLiteral("video_format"), getString("current-tracks/video/format-name"));
-    snapshot.insert(QStringLiteral("video_frame_picture_type"), getString("video-frame-info/picture-type"));
-    snapshot.insert(QStringLiteral("audio_codec"), getString("current-tracks/audio/codec"));
-    snapshot.insert(QStringLiteral("audio_output_driver"), getString("current-ao"));
-    snapshot.insert(QStringLiteral("video_sync_mode"), getString("video-sync"));
-    snapshot.insert(QStringLiteral("seeking"), flag("seeking"));
-    snapshot.insert(QStringLiteral("paused_for_cache"), flag("paused-for-cache"));
-    snapshot.insert(QStringLiteral("demuxer_cache_idle"), flag("demuxer-cache-idle"));
-    snapshot.insert(QStringLiteral("vo_configured"), flag("vo-configured"));
-    snapshot.insert(QStringLiteral("paused"), pausedValue < 0
-        ? QJsonValue(QJsonValue::Null) : QJsonValue(pausedValue != 0));
-    return snapshot;
+void MpvEngine::updateSyncDiagnosticProperty(const char* propertyName, int format, void* data) {
+    if (!propertyName) return;
+    for (const auto& property : kSyncDiagnosticProperties) {
+        if (std::strcmp(propertyName, property.property) != 0) continue;
+
+        QJsonValue value(QJsonValue::Null);
+        if (data && format == property.format) {
+            switch (format) {
+            case MPV_FORMAT_DOUBLE:
+                value = QJsonValue(*static_cast<double*>(data));
+                break;
+            case MPV_FORMAT_INT64:
+                value = QJsonValue(static_cast<double>(*static_cast<std::int64_t*>(data)));
+                break;
+            case MPV_FORMAT_FLAG:
+                value = QJsonValue(*static_cast<int*>(data) != 0);
+                break;
+            case MPV_FORMAT_STRING: {
+                const char* text = *static_cast<char**>(data);
+                if (text) value = QJsonValue(QString::fromUtf8(text));
+                break;
+            }
+            default:
+                break;
+            }
+        }
+        syncDiagnosticSnapshotCache_.insert(QString::fromLatin1(property.key), value);
+        return;
+    }
+}
+
+QJsonObject MpvEngine::syncDiagnosticSnapshot() const {
+    // All values are copied from MPV_EVENT_PROPERTY_CHANGE notifications.
+    // This accessor must never call mpv_get_property* on the GUI thread.
+    return syncDiagnosticSnapshotCache_;
 }
 
 QString MpvEngine::playbackInfo(const QString& filePath) const {
@@ -672,6 +714,9 @@ void MpvEngine::pollEvents() {
         if (event->eventId == MPV_EVENT_FILE_LOADED) {
             fileActive_ = true;
             emit fileLoaded();
+        } else if (event->eventId == MPV_EVENT_PROPERTY_CHANGE && event->data) {
+            const auto* property = static_cast<const mpv_event_property*>(event->data);
+            updateSyncDiagnosticProperty(property->name, static_cast<int>(property->format), property->data);
         } else if (event->eventId == MPV_EVENT_PLAYBACK_RESTART) {
             emit playbackRestarted();
         } else if (event->eventId == MPV_EVENT_END_FILE && event->data) {

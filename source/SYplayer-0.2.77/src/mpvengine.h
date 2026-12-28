@@ -74,6 +74,7 @@ private:
     using FreeNodeFn = void (*)(Node*);
     struct Event;
     using WaitEventFn = Event* (*)(void*, double);
+    using ObservePropertyFn = int (*)(void*, std::uint64_t, const char*, int);
 
     struct NodeList;
     struct Node {
@@ -92,6 +93,9 @@ private:
     std::int64_t getInt64(const char* property, std::int64_t fallback = 0) const;
     int getFlag(const char* property, int fallback = 0) const;
     QString getString(const char* property) const;
+    void registerSyncDiagnosticObservers();
+    void updateSyncDiagnosticProperty(const char* propertyName, int format, void* data);
+
     void* handle_ = nullptr;
     mutable QLibrary library_;
     CreateFn create_ = nullptr;
@@ -107,6 +111,8 @@ private:
     FreeFn free_ = nullptr;
     FreeNodeFn freeNode_ = nullptr;
     WaitEventFn waitEvent_ = nullptr;
+    ObservePropertyFn observeProperty_ = nullptr;
+    QJsonObject syncDiagnosticSnapshotCache_;
     QTimer pendingLoadTimer_;
     QString pendingLoadFile_;
     double pendingLoadAudioDelay_ = 0.0;
