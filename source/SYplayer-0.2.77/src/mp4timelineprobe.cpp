@@ -1,6 +1,7 @@
 #include "mp4timelineprobe.h"
 
 #include <QByteArray>
+#include <algorithm>
 #include <QFile>
 #include <QFileInfo>
 #include <QMap>
