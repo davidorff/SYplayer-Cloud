@@ -16,7 +16,7 @@ assert 'setOption("vo", "gpu", attemptError)' in engine
 assert 'setOption("gpu-context", "d3d11", attemptError)' in engine
 assert 'QStringLiteral("no") : QStringLiteral("d3d11va,dxva2,auto-safe")' in engine
 
-# Apply the FFmpeg MOV random-access index hint only to MP4/M4V/MOV containers.
+# Configure FFmpeg's MOV demuxer random-access index preference before libmpv initialization.
 assert 'setOption("demuxer-lavf-o", "use_mfra_for=pts", attemptError)' in engine
 assert 'QStringLiteral("demuxer-lavf-o=use_mfra_for=pts")' not in engine
 
