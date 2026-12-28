@@ -197,6 +197,10 @@ bool MpvEngine::initialize(quintptr videoWindowId, const QString& libraryPath, Q
             // Keep the MPV playback clock relative to the first media timestamp.
             // Fragmented MP4 files may start at a non-zero tfdt timestamp.
             setOption("rebase-start-time", "yes", attemptError) &&
+            // Prefer a valid trailing fragmented-MP4 mfra/tfra random-access index
+            // when FFmpeg's MOV demuxer encounters one. If absent/inconsistent,
+            // libavformat keeps its normal index construction fallback.
+            setOption("demuxer-lavf-o", "use_mfra_for=pts", attemptError) &&
             setOption("force-window", "no", attemptError);
 
         // 0.2.85 confirmed that software decoding alone did not resolve the
@@ -293,28 +297,10 @@ void MpvEngine::issueLoadFile(const QString& path, double audioDelay) {
     // so video frames before the requested timestamp are decoded and discarded.
     // This avoids mpv waiting for audio samples that were skipped by the seek.
     const double demuxerPreroll = std::max(0.0, safeDelay);
-    QStringList localOptionValues{
-        QStringLiteral("audio-delay=%1").arg(QString::number(safeDelay, 'f', 3)),
-        QStringLiteral("initial-audio-sync=yes"),
-        QStringLiteral("video-sync=%1").arg(videoSyncMode),
-        QStringLiteral("hr-seek-demuxer-offset=%1").arg(
-            QString::number(demuxerPreroll, 'f', 3))
-    };
-    const QString suffix = QFileInfo(path).suffix();
-    const bool isMovContainer =
-        suffix.compare(QStringLiteral("mp4"), Qt::CaseInsensitive) == 0 ||
-        suffix.compare(QStringLiteral("m4v"), Qt::CaseInsensitive) == 0 ||
-        suffix.compare(QStringLiteral("mov"), Qt::CaseInsensitive) == 0;
-    if (isMovContainer) {
-        // FFmpeg's MOV demuxer can use a trailing mfra/tfra random-access index
-        // instead of walking every movie fragment to locate seek points.
-        // If the file has no consistent mfra index, libavformat falls back to
-        // its normal fragmented-MP4 indexing path.
-        localOptionValues.push_back(
-            QStringLiteral("demuxer-lavf-o=use_mfra_for=pts"));
-        qInfo() << "SYplayer MOV demuxer: use_mfra_for=pts" << QFileInfo(path).fileName();
-    }
-    const QString localOptions = localOptionValues.join(QLatin1Char(','));
+    const QString localOptions = QStringLiteral(
+        "audio-delay=%1,initial-audio-sync=yes,video-sync=%2,hr-seek-demuxer-offset=%3")
+        .arg(QString::number(safeDelay, 'f', 3), videoSyncMode,
+             QString::number(demuxerPreroll, 'f', 3));
     // mpv 0.42's loadfile options argument marks these options as file-local
     // before the new file begins decoding or starting audio output.
     command({"loadfile", path, "replace", "-1", localOptions});
