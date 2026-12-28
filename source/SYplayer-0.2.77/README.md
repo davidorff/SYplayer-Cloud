@@ -48,3 +48,11 @@ See `BUILD_STATUS.md` and `third_party/mpv/README-LGPL.md`.
 - Reverts the 0.2.87 `absolute+keyframes` mouse-seek experiment. On the tested fragmented MP4, 0.2.87 reported a transient target position but returned to playback near the file start in subsequent samples.
 - Keeps the AMD D3D11 renderer, AMD software-decoding policy, WASAPI audio, timestamp-offset correction, and cache settings unchanged.
 - The faster keyframe-only mode is not used for mouse seek. Exact seeking may retain the longer seek delay observed in 0.2.86; this release prioritizes correct target navigation.
+
+
+## 0.2.89 fragmented MP4 random-access index
+- For MP4/M4V/MOV inputs, passes FFmpeg MOV demuxer option `use_mfra_for=pts` through mpv's file-local `demuxer-lavf-o` option.
+- When a valid and consistent trailing `mfra/tfra` random-access index exists, FFmpeg can use it to locate movie fragments instead of scanning all fragments to establish seek points. Files without a usable index retain the normal demuxer fallback.
+- The original media file is opened directly; no rewrite, remux, re-encode, or playback copy is created.
+- Keeps the 0.2.88 exact mouse-seek command, AMD D3D11 renderer, AMD software decode policy, WASAPI, timestamps and cache values unchanged.
+- Adds read-only diagnostics for file size, top-level movie-fragment count and trailing `mfra/tfra` index presence/count so the next log can confirm whether this optimization was applicable.
