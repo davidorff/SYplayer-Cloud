@@ -3,7 +3,7 @@ name: SYplayer 0.2.79 - Exact seekbar A/V sync cloud build
 on:
   push:
     branches:
-      - work/syplayer-0.2.79-single-seekbar-seek-20261228
+      - work/syplayer-0.2.79-exact-seekbar-sync-20261228
   workflow_dispatch:
     inputs:
       publish_release:
