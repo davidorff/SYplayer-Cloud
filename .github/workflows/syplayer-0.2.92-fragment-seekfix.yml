@@ -1,0 +1,245 @@
+name: SYplayer 0.2.92 - fragmented MP4 timestamp-reset seek fix
+
+on:
+  push:
+    branches:
+      - work/syplayer-0.2.92-fragment-seekfix-20261229
+
+permissions:
+  contents: write
+
+concurrency:
+  group: syplayer-v0292-cloud-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-patched-libmpv:
+    name: Build pinned libmpv 0.42.0 with FFmpeg MOV seek fix
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/archlinux/archlinux:base-devel
+    timeout-minutes: 360
+    steps:
+      - name: Checkout SYplayer scripts
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install upstream cross-build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo -e "[multilib]\nInclude = /etc/pacman.d/mirrorlist" >> /etc/pacman.conf
+          pacman-key --init
+          pacman-key --populate archlinux
+          pacman -Syu --noconfirm
+          pacman -S --noconfirm --needed git ninja cmake meson clang lld libc++ unzip ragel yasm nasm gperf rst2pdf lib32-gcc-libs lib32-glib2 python-cairo curl wget mimalloc python-pip 7zip shaderc
+          python -m pip install --break-system-packages roman
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --global pull.rebase true
+          git config --global rebase.autoStash true
+          git config --global fetch.prune true
+
+      - name: Checkout pinned Windows build recipes
+        uses: actions/checkout@v4
+        with:
+          repository: zhongfly/mpv-winbuild
+          ref: 1379aa1e4041613cf63c2b98a0bb4faddce84128
+          path: mpv-winbuild
+          fetch-depth: 1
+
+      - name: Checkout pinned cross-build toolchain
+        uses: actions/checkout@v4
+        with:
+          repository: shinchiro/mpv-winbuild-cmake
+          ref: 75033c1e5b207aee88d0c44a5839331ba64dfb5d
+          path: mpv-winbuild-cmake
+          fetch-depth: 0
+
+      - name: Prepare LGPL libmpv and FFmpeg patch hook
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed -i '/ccache_conf.in/d' mpv-winbuild-cmake/CMakeLists.txt
+          sed -i '/ccache/d' mpv-winbuild-cmake/exec.in
+          sed -i 's/-DENABLE_CCACHE=ON/-DENABLE_CCACHE=OFF/' mpv-winbuild/build.sh
+          cd mpv-winbuild-cmake
+          git am --3way ../mpv-winbuild/compile-lgpl-libmpv.patch
+          cd ..
+          python3 -m py_compile scripts/patch_ffmpeg_seek_index.py scripts/prepare_mpv_seekfix_build.py
+          python3 scripts/prepare_mpv_seekfix_build.py --build-script mpv-winbuild/build.sh
+
+      - name: Build pinned x64 LGPL libmpv
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd mpv-winbuild-cmake
+          bash ../mpv-winbuild/build.sh -t 64 -c clang -s true
+
+      - name: Verify and stage patched libmpv archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive_count=$(find mpv-winbuild-cmake/release -maxdepth 1 -type f -name 'mpv-dev-lgpl-x86_64-*-git-afd386480c.7z' | wc -l)
+          if (( archive_count != 1 )); then
+            printf 'Expected one pinned LGPL libmpv archive; found %s\n' "$archive_count" >&2
+            find mpv-winbuild-cmake/release -maxdepth 1 -type f -printf '%f\n' >&2 || true
+            exit 1
+          fi
+          archive=$(find mpv-winbuild-cmake/release -maxdepth 1 -type f -name 'mpv-dev-lgpl-x86_64-*-git-afd386480c.7z' -print -quit)
+          7z t "$archive"
+          7z l -ba "$archive" | grep -q 'libmpv-2.dll'
+          7z l -ba "$archive" | grep -q 'include/mpv/client.h'
+          mkdir -p output/patched-mpv
+          cp "$archive" output/patched-mpv/SYplayer-mpv-dev-lgpl-seekfix.7z
+          (cd output/patched-mpv && sha256sum SYplayer-mpv-dev-lgpl-seekfix.7z > SYplayer-mpv-dev-lgpl-seekfix.sha256)
+          cat > output/patched-mpv/BUILD-METADATA.txt <<'EOF'
+          mpv source commit: afd386480c27e8556e9fdef503a9ca82ab754d4f
+          FFmpeg source commit: 3166f4523bb7c31e18fdcc498d41fc5c284a21ab
+          Patch: segmented timestamp-epoch search in FFmpeg MOV demuxer
+          libmpv client API: 2.6 (mpv 0.42.0)
+          EOF
+          cat output/patched-mpv/SYplayer-mpv-dev-lgpl-seekfix.sha256
+
+      - name: Upload temporary patched libmpv handoff
+        uses: actions/upload-artifact@v4
+        with:
+          name: syplayer-v0292-patched-libmpv
+          path: output/patched-mpv/*
+          if-no-files-found: error
+          retention-days: 1
+
+  build-and-release:
+    name: Windows x64 app, tests and Draft Release
+    needs: build-patched-libmpv
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Checkout SYplayer source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Download patched libmpv
+        uses: actions/download-artifact@v4
+        with:
+          name: syplayer-v0292-patched-libmpv
+          path: D:\a\_temp\syplayer-v0292-patched-mpv
+
+      - name: Verify patched libmpv checksum
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $handoff = "D:\a\_temp\syplayer-v0292-patched-mpv"
+          $archive = Join-Path $handoff "SYplayer-mpv-dev-lgpl-seekfix.7z"
+          $manifest = Join-Path $handoff "SYplayer-mpv-dev-lgpl-seekfix.sha256"
+          if (!(Test-Path -LiteralPath $archive -PathType Leaf) -or !(Test-Path -LiteralPath $manifest -PathType Leaf)) { throw "Patched libmpv handoff is incomplete." }
+          $expected = ((Get-Content -LiteralPath $manifest | Select-Object -First 1) -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "Patched libmpv SHA-256 mismatch: $actual != $expected" }
+          "SYPLAYER_MPV_ARCHIVE_PATH=$archive" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SYPLAYER_MPV_ARCHIVE_SHA256=$expected" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "PATCHED_LIBMPV_SHA256=$actual"
+
+      - name: Create Draft Release
+        shell: pwsh
+        env:
+          GH_TOKEN: "${{ github.token }}"
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = "SYplayer-v0.2.92-cloud-build-$env:GITHUB_RUN_ID"
+          $title = "SYplayer 0.2.92 - fragmented MP4 seek fix - $env:GITHUB_RUN_ID"
+          $notes = "Validated SYplayer 0.2.92 Windows x64 build. Corrects FFmpeg MOV sample lookup for fragmented MP4 files with appended timestamp-reset epochs. Keeps libmpv 0.42.0, MPV source, renderer, decoder, audio, cache and absolute+exact seek mode unchanged. Source commit: $env:GITHUB_SHA."
+          gh api --method POST "repos/$env:GITHUB_REPOSITORY/releases" -f tag_name="$tag" -f target_commitish="$env:GITHUB_SHA" -f name="$title" -f body="$notes" -F draft=true -F prerelease=false --jq '.tag_name'
+          if ($LASTEXITCODE -ne 0) { throw "Could not create SYplayer 0.2.92 Draft Release." }
+          "SYPLAYER_RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Set up Python 3.13.17
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13.17"
+          architecture: x64
+
+      - name: Configure MSVC 2022 x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Qt 6.8.3
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          cache: false
+
+      - name: Prepare cloud build paths
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = Join-Path $env:RUNNER_TEMP "SYplayer-0.2.92-cloud"
+          $paths = @{
+            SYPLAYER_SHARED_BUILD_ROOT = Join-Path $root "build"
+            SYPLAYER_OUTPUT_ROOT = Join-Path $root "output"
+            SYPLAYER_LOGS_ROOT = Join-Path $root "logs"
+            SYPLAYER_TOOLS_ROOT = Join-Path $root "tools"
+          }
+          foreach ($path in @($root) + @($paths.Values)) { New-Item -ItemType Directory -Force -Path $path | Out-Null }
+          $source = Join-Path $env:GITHUB_WORKSPACE "source\SYplayer-0.2.77"
+          $cmakeText = Get-Content (Join-Path $source "CMakeLists.txt") -Raw
+          $mainText = Get-Content (Join-Path $source "src\main.cpp") -Raw
+          if ($cmakeText -notmatch 'project\(SYplayer VERSION 0\.2\.92 LANGUAGES CXX\)' -or $mainText -notmatch 'setApplicationVersion\("0\.2\.92"\)') { throw "Source version is not 0.2.92." }
+          $qmake = Get-Command qmake.exe -ErrorAction Stop
+          $qtRoot = Split-Path (Split-Path $qmake.Source -Parent) -Parent
+          foreach ($relative in @("bin\windeployqt.exe","lib\cmake\Qt6\Qt6Config.cmake","plugins\platforms\qwindows.dll")) {
+            if (!(Test-Path -LiteralPath (Join-Path $qtRoot $relative))) { throw "Qt required file missing: $relative" }
+          }
+          foreach ($key in $paths.Keys) { "$key=$($paths[$key])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 }
+          "QT_ROOT_DIR=$qtRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Run source contract, MSVC build, CTest and packaging
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $sourceRoot = Join-Path $env:GITHUB_WORKSPACE "source\SYplayer-0.2.77"
+          & python (Join-Path $env:GITHUB_WORKSPACE "tests\verify_v0292_fragment_seek_fix.py")
+          if ($LASTEXITCODE -ne 0) { throw "SYplayer 0.2.92 source contract failed." }
+          $parameters = @{
+            SourceRoot = $sourceRoot
+            SharedBuildRoot = $env:SYPLAYER_SHARED_BUILD_ROOT
+            OutputRoot = $env:SYPLAYER_OUTPUT_ROOT
+            LogsRoot = $env:SYPLAYER_LOGS_ROOT
+            ToolsRoot = $env:SYPLAYER_TOOLS_ROOT
+            RunId = $env:GITHUB_RUN_ID
+            CommitSha = $env:GITHUB_SHA
+            BranchName = $env:GITHUB_REF_NAME
+            MpvArchivePath = $env:SYPLAYER_MPV_ARCHIVE_PATH
+            MpvArchiveSha256 = $env:SYPLAYER_MPV_ARCHIVE_SHA256
+          }
+          & (Join-Path $env:GITHUB_WORKSPACE "scripts\build-syplayer-shared.ps1") @parameters
+          if ($LASTEXITCODE -ne 0) { throw "SYplayer 0.2.92 cloud build failed." }
+          foreach ($name in @("SYplayer_0.2.92_Qt_Source.zip","SYplayer_0.2.92_win-x64_Qt_portable.zip","BUILD-REPORT.txt","SHA256.txt")) {
+            if (!(Test-Path -LiteralPath (Join-Path $env:SYPLAYER_OUTPUT_ROOT $name) -PathType Leaf)) { throw "Expected output missing: $name" }
+          }
+
+      - name: Upload validated packages to Draft Release
+        if: success()
+        shell: pwsh
+        env:
+          GH_TOKEN: "${{ github.token }}"
+        run: |
+          $ErrorActionPreference = "Stop"
+          $output = $env:SYPLAYER_OUTPUT_ROOT
+          $files = @(
+            (Join-Path $output "SYplayer_0.2.92_Qt_Source.zip"),
+            (Join-Path $output "SYplayer_0.2.92_win-x64_Qt_portable.zip"),
+            (Join-Path $output "BUILD-REPORT.txt"),
+            (Join-Path $output "SHA256.txt")
+          )
+          foreach ($file in $files) { if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Release file missing: $file" } }
+          gh release upload $env:SYPLAYER_RELEASE_TAG @files --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Release upload failed." }
+          gh release view $env:SYPLAYER_RELEASE_TAG --json url,assets,isPrerelease
+          if ($LASTEXITCODE -ne 0) { throw "Draft Release verification failed." }

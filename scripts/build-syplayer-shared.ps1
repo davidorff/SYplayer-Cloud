@@ -5,7 +5,8 @@ param(
   [Parameter(Mandatory=$true)][string]$OutputRoot,
   [Parameter(Mandatory=$true)][string]$LogsRoot,
   [Parameter(Mandatory=$true)][string]$ToolsRoot,
-  [string]$RunId='', [string]$CommitSha='', [string]$BranchName=''
+  [string]$RunId='', [string]$CommitSha='', [string]$BranchName='',
+  [string]$MpvArchivePath='', [string]$MpvArchiveSha256=''
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -32,6 +33,8 @@ $stepName='initialization'
 $buildStarted=Get-Date
 $appVersion=''
 $vulkanLoaderHash=''
+$mpvArchiveHash=''
+$mpvFfmpegDetails=''
 $sourceZip=''
 $portableZip=''
 $reportStage=Join-Path $stageDir 'BUILD-REPORT.txt'
@@ -167,11 +170,31 @@ try{
   if($LASTEXITCODE -ne 0){Stop-Build "MP4 edit-list/tkhd runtime regression failed: $LASTEXITCODE"}
   Write-Host 'SYPLAYER_MP4_EDITLIST_TKHD_ONE_TICK_REGRESSION=PASS'
 
-  $stepName='persistent libmpv and 7-Zip cache validation'
-  $mpvAsset='mpv-dev-lgpl-x86_64-20261210-git-afd386480c.7z'
-  $mpvUrl='https://github.com/zhongfly/mpv-winbuild/releases/download/2026-12-10-afd386480c/' + $mpvAsset
-  $mpvArchive=Join-Path $ToolsRoot $mpvAsset
-  Get-VerifiedDownload $mpvUrl $mpvArchive 'cbc707c66e3d8f16abca355a2c36b4fcc8feb0f7a7fbe9c75e11419e5dfa9f75'
+  $stepName='libmpv 0.42.0 archive validation and 7-Zip setup'
+  if([string]::IsNullOrWhiteSpace($MpvArchivePath)){
+    $mpvAsset='mpv-dev-lgpl-x86_64-20261210-git-afd386480c.7z'
+    $mpvUrl='https://github.com/zhongfly/mpv-winbuild/releases/download/2026-12-10-afd386480c/' + $mpvAsset
+    $mpvArchive=Join-Path $ToolsRoot $mpvAsset
+    Get-VerifiedDownload $mpvUrl $mpvArchive 'cbc707c66e3d8f16abca355a2c36b4fcc8feb0f7a7fbe9c75e11419e5dfa9f75'
+    $mpvArchiveHash=Get-Sha256 $mpvArchive
+    $mpvFfmpegDetails='FFmpeg: original pinned upstream archive; no SYplayer MOV seek patch.'
+  }else{
+    Require-Path $MpvArchivePath 'Patched libmpv archive'
+    if([string]::IsNullOrWhiteSpace($MpvArchiveSha256)){
+      Stop-Build 'MpvArchiveSha256 is required when MpvArchivePath is supplied.'
+    }
+    $mpvAsset=Split-Path -Leaf $MpvArchivePath
+    $mpvArchive=Join-Path $ToolsRoot $mpvAsset
+    Copy-Item -LiteralPath $MpvArchivePath -Destination $mpvArchive -Force
+    $mpvArchiveHash=Get-Sha256 $mpvArchive
+    $expectedMpvArchiveHash=$MpvArchiveSha256.Trim().ToLowerInvariant()
+    if($mpvArchiveHash -ne $expectedMpvArchiveHash){
+      Stop-Build "Patched libmpv archive SHA-256 mismatch: actual=$mpvArchiveHash expected=$expectedMpvArchiveHash"
+    }
+    $mpvFfmpegDetails='FFmpeg source commit 3166f4523bb7c31e18fdcc498d41fc5c284a21ab; reset-aware segmented MOV sample-index lookup enabled only for non-monotonic indexes.'
+    Write-Host "PATCHED_LIBMPV_ARCHIVE=$mpvAsset"
+    Write-Host "PATCHED_LIBMPV_ARCHIVE_SHA256=$mpvArchiveHash"
+  }
 
   # The standard windows-2022 runner image already includes 7-Zip 26.06.
   # Prefer PATH, then the documented Program Files installation location.
@@ -316,9 +339,10 @@ try{
     'Windows x64 build: zhongfly/mpv-winbuild 2026-12-10-afd386480c',
     'mpv-winbuild release: 2026-12-10-afd386480c',
     'mpv source commit: afd386480c27e8556e9fdef503a9ca82ab754d4f',
+    $mpvFfmpegDetails,
     "Runtime property: $mpvRuntimeVersion",
     "libmpv-2.dll SHA-256: $mpvDllHash",
-    "Input archive SHA-256: $(Get-Sha256 $mpvArchive)",
+    "Input archive SHA-256: $mpvArchiveHash",
     'License variant: mpv LGPLv2.1+ with statically linked FFmpeg LGPLv3 as documented by the upstream Windows build project.',
     'The upstream build maintainer cautions that LGPL-incompatible package exclusion is not a legal guarantee; see README-LGPL.md and upstream notices.'
   )|Set-Content -LiteralPath (Join-Path $mpvOut 'MPV_VERSION.txt') -Encoding utf8
@@ -385,7 +409,9 @@ try{
     "Source ZIP SHA-256: $sourceHash",
     "Portable ZIP SHA-256: $portableHash",
     "libmpv runtime: $mpvRuntimeVersion",
+    "libmpv archive SHA-256: $mpvArchiveHash",
     "libmpv DLL SHA-256: $mpvDllHash",
+    "FFmpeg seek handling: $mpvFfmpegDetails",
     "Vulkan loader: $vulkanVersion (SHA-256 $vulkanLoaderHash)",
     'Source tests: PASS',
     'MP4 edit-list/tkhd one-tick runtime regression: PASS',
@@ -397,6 +423,7 @@ try{
     "SYplayer.exe  $exeHash",
     "$(Split-Path -Leaf $sourceZip)  $sourceHash",
     "$(Split-Path -Leaf $portableZip)  $portableHash",
+    "libmpv archive $(Split-Path -Leaf $mpvArchive)  $mpvArchiveHash",
     "libmpv-2.dll  $mpvDllHash",
     "vulkan-1.dll  $vulkanLoaderHash"
   )|Set-Content $hashStage -Encoding utf8
