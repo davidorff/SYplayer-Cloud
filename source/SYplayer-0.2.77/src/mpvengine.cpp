@@ -175,7 +175,7 @@ bool MpvEngine::initialize(quintptr videoWindowId, const QString& libraryPath, Q
     if (!resolve(error)) return false;
     const bool amdPrimaryDisplay = isPrimaryDisplayAmdAdapter();
     const auto initializeProfile = [this, videoWindowId](
-        bool useVulkanVideo, bool forceSoftwareDecode, QString* attemptError) {
+        bool forceSoftwareDecode, QString* attemptError) {
         handle_ = create_();
         if (!handle_) {
             if (attemptError) *attemptError = QStringLiteral("libmpv 인스턴스를 생성하지 못했습니다.");
@@ -199,24 +199,18 @@ bool MpvEngine::initialize(quintptr videoWindowId, const QString& libraryPath, Q
             setOption("rebase-start-time", "yes", attemptError) &&
             setOption("force-window", "no", attemptError);
 
-        // 0.2.84 proved that the AMD Vulkan Video route is active, but the
-        // user's seek reproduction still waits 0.6-2.2 s for seeking=false
-        // and audio PTS. Keep the Vulkan renderer while forcing software
-        // H.264 decoding to isolate Vulkan Video decode from video presentation.
-        // Vulkan-renderer initialization failure still falls back to D3D11
-        // presentation plus software decoding.
-        const bool videoOptionsOk = commonOptionsOk && (useVulkanVideo
-            ? (setOption("vo", "gpu-next", attemptError) &&
-               setOption("gpu-api", "vulkan", attemptError) &&
-               setOption("gpu-context", "winvk", attemptError) &&
-               setOption("hwdec", forceSoftwareDecode
-                    ? QStringLiteral("no") : QStringLiteral("vulkan"),
-                    attemptError))
-            : (setOption("vo", "gpu", attemptError) &&
-               setOption("gpu-context", "d3d11", attemptError) &&
-               setOption("hwdec", forceSoftwareDecode
-                    ? QStringLiteral("no") : QStringLiteral("d3d11va,dxva2,auto-safe"),
-                    attemptError)));
+        // 0.2.85 confirmed that software decoding alone did not resolve the
+        // user's frozen-picture / delayed-audio seek symptom while gpu-next
+        // remained the active Vulkan video output. For 0.2.86, use the already
+        // supported D3D11 video-output path directly, keeping software decode
+        // on AMD so the renderer is the only changed variable from 0.2.85.
+        // Non-AMD displays retain their existing D3D11VA/DXVA2 decode policy.
+        const bool videoOptionsOk = commonOptionsOk &&
+            setOption("vo", "gpu", attemptError) &&
+            setOption("gpu-context", "d3d11", attemptError) &&
+            setOption("hwdec", forceSoftwareDecode
+                ? QStringLiteral("no") : QStringLiteral("d3d11va,dxva2,auto-safe"),
+                attemptError);
 
         const bool optionsOk = videoOptionsOk &&
             setOption("d3d11va-zero-copy", "no", attemptError) &&
@@ -252,25 +246,18 @@ bool MpvEngine::initialize(quintptr videoWindowId, const QString& libraryPath, Q
     };
 
     if (amdPrimaryDisplay) {
-        QString vulkanError;
-        if (initializeProfile(true, true, &vulkanError)) {
-            qInfo() << "SYplayer video route: AMD primary display / gpu-next Vulkan renderer + software decode (hwdec=no)";
-        } else {
-            qWarning() << "AMD Vulkan renderer unavailable; retrying with D3D11 rendering and software decode:"
-                       << vulkanError;
-            QString fallbackError;
-            if (!initializeProfile(false, true, &fallbackError)) {
-                if (error) {
-                    *error = QStringLiteral("AMD Vulkan 초기화 실패: %1; D3D11 소프트웨어 디코딩 대체 경로도 실패: %2")
-                        .arg(vulkanError, fallbackError);
-                }
-                return false;
+        QString amdError;
+        if (!initializeProfile(true, &amdError)) {
+            if (error) {
+                *error = QStringLiteral("AMD D3D11 rendering + software decode initialization failed: %1")
+                    .arg(amdError);
             }
-            qWarning() << "SYplayer video route: AMD fallback / D3D11 rendering + software decode";
+            return false;
         }
+        qInfo() << "SYplayer video route: AMD primary display / D3D11 renderer + software decode (hwdec=no)";
     } else {
         QString standardError;
-        if (!initializeProfile(false, false, &standardError)) {
+        if (!initializeProfile(false, &standardError)) {
             if (error) *error = standardError;
             return false;
         }
