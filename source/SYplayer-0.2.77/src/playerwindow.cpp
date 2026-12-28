@@ -637,9 +637,6 @@ PlayerWindow::PlayerWindow(QWidget* parent, const QString& settingsFilePath) : Q
         releaseNativeSeekKeys();
         seeking_=true;
         seekSliderMoved_=false;
-        pendingSeekPreviewTarget_=-1.0;
-        lastSeekPreviewCommandTarget_=-1.0;
-        seekPreviewTimer_.stop();
         pendingSeekTarget_=-1.0;
         seekCoalesceTimer_.stop();
     });
@@ -761,9 +758,6 @@ PlayerWindow::PlayerWindow(QWidget* parent, const QString& settingsFilePath) : Q
     osdTimer_.setSingleShot(true);
     seekCoalesceTimer_.setSingleShot(true);
     connect(&seekCoalesceTimer_, &QTimer::timeout, this, [this] { pendingSeekTarget_ = -1.0; });
-    seekPreviewTimer_.setSingleShot(true);
-    seekPreviewTimer_.setTimerType(Qt::PreciseTimer);
-    connect(&seekPreviewTimer_, &QTimer::timeout, this, &PlayerWindow::sendPendingSeekPreview);
     settingsSaveTimer_.setInterval(1000);
     connect(&settingsSaveTimer_, &QTimer::timeout, this, &PlayerWindow::saveSettings);
     settingsSaveTimer_.start();
@@ -1440,7 +1434,6 @@ void PlayerWindow::updatePlayback(){
     }
 }
 void PlayerWindow::seekReleased(){
-    seekPreviewTimer_.stop();
     seekOsdAwaitingActual_ = false;
     if(mpv_.isReady()&&playbackDuration()>0){
         const double target=playbackDuration()*seekSlider_->value()/10000.0;
@@ -1448,22 +1441,17 @@ void PlayerWindow::seekReleased(){
         resumePositionReady_ = false;
         resumeSeekGuardTarget_ = -1.0;
         if (seekSliderMoved_) {
-            // Match mpv.net: drag preview and release both use fast keyframe seeks;
-            // do not trigger a second exact seek that would add decode latency.
-            if (lastSeekPreviewCommandTarget_ < 0.0 ||
-                std::abs(target - lastSeekPreviewCommandTarget_) > 0.02) {
-                mpv_.seekAbsoluteKeyframes(target);
-            }
+            // Dragging only updates the OSD. Commit exactly one keyframe seek
+            // after the pointer is released to avoid repeated demux/decoder resets.
+            mpv_.seekAbsoluteKeyframes(target);
         } else {
-            // A track click remains an accurate absolute seek.
+            // A track click remains a single accurate absolute seek.
             mpv_.seekAbsolute(target);
         }
         showSeekOsd("이동",target);
     }
     seeking_=false;
     seekSliderMoved_=false;
-    pendingSeekPreviewTarget_=-1.0;
-    lastSeekPreviewCommandTarget_=-1.0;
 }
 
 void PlayerWindow::seekPreviewMoved(int value) {
@@ -1480,30 +1468,18 @@ void PlayerWindow::seekPreviewMoved(int value) {
     pendingSeekTarget_ = -1.0;
     seekCoalesceTimer_.stop();
 
-    pendingSeekPreviewTarget_ = qBound(0.0, duration * value / 10000.0, duration);
-    const int percent = int(pendingSeekPreviewTarget_ / duration * 100.0);
+    // Keep pointer dragging responsive without issuing repeated libmpv seeks.
+    // The final position is committed once by seekReleased().
+    const double previewTarget = qBound(0.0, duration * value / 10000.0, duration);
+    const int percent = int(previewTarget / duration * 100.0);
     osd_->setText(QString("%1  %2 / %3 (%4%)")
-        .arg(QStringLiteral("미리보기"), formatTime(pendingSeekPreviewTarget_), formatTime(duration))
+        .arg(QStringLiteral("미리보기"), formatTime(previewTarget), formatTime(duration))
         .arg(percent));
     osd_->adjustSize();
     updateOsdGeometry();
     osd_->show();
     osd_->raise();
     osdTimer_.start(1300);
-
-    // One latest target per 80 ms at most. Pointer movement during this window
-    // only replaces pendingSeekPreviewTarget_, avoiding a queue of stale seeks.
-    if (!seekPreviewTimer_.isActive()) seekPreviewTimer_.start(80);
-}
-
-void PlayerWindow::sendPendingSeekPreview() {
-    if (!seeking_ || !mpv_.isReady() || pendingSeekPreviewTarget_ < 0.0) return;
-    const double target = pendingSeekPreviewTarget_;
-    pendingSeekPreviewTarget_ = -1.0;
-    if (lastSeekPreviewCommandTarget_ >= 0.0 &&
-        std::abs(target - lastSeekPreviewCommandTarget_) <= 0.02) return;
-    mpv_.seekAbsoluteKeyframes(target);
-    lastSeekPreviewCommandTarget_ = target;
 }
 void PlayerWindow::setVolumeFromSlider(int value){
     if (volumeValueLabel_) volumeValueLabel_->setText(QStringLiteral("%1%").arg(value));
