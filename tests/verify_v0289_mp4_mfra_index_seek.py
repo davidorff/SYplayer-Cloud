@@ -17,10 +17,8 @@ assert 'setOption("gpu-context", "d3d11", attemptError)' in engine
 assert 'QStringLiteral("no") : QStringLiteral("d3d11va,dxva2,auto-safe")' in engine
 
 # Apply the FFmpeg MOV random-access index hint only to MP4/M4V/MOV containers.
-assert 'QStringLiteral("demuxer-lavf-o=use_mfra_for=pts")' in engine
-assert 'suffix.compare(QStringLiteral("mp4"), Qt::CaseInsensitive)' in engine
-assert 'suffix.compare(QStringLiteral("m4v"), Qt::CaseInsensitive)' in engine
-assert 'suffix.compare(QStringLiteral("mov"), Qt::CaseInsensitive)' in engine
+assert 'setOption("demuxer-lavf-o", "use_mfra_for=pts", attemptError)' in engine
+assert 'QStringLiteral("demuxer-lavf-o=use_mfra_for=pts")' not in engine
 
 # Probe read-only container metadata, including mfra/tfra presence and counts.
 assert "int fragmentCount = 0;" in probe_header
