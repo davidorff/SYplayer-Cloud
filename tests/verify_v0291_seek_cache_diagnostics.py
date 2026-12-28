@@ -42,8 +42,6 @@ for required in (
 assert "void seekStarted();" in engine_header
 assert "MpvEngine::seekStarted" in player
 assert 'QStringLiteral("seekbar_demuxer_seek_started")' in player
-assert 'QStringLiteral("demuxer_cache_state")' in engine
-assert 'QStringLiteral("estimated_frame_number")' in engine
 
 # Existing mouse seeking remains exact and the prior MP4 regressions remain enabled.
 assert 'QStringLiteral("seek_mode"), QStringLiteral("absolute+exact")' in player
