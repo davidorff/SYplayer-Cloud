@@ -2,7 +2,6 @@
 
 #include <QString>
 #include <QtGlobal>
-#include <QtGlobal>
 
 struct FragmentedMp4TimelineInfo {
     bool fragmented = false;
@@ -21,9 +20,9 @@ struct FragmentedMp4TimelineInfo {
     int sidxBoxCount = 0;
     int sidxReferenceCount = 0;
     int sidxIndirectReferenceCount = 0;
-    quint64 videoSampleCount = 0;
-    quint64 videoSampleFlagsKnownCount = 0;
-    quint64 videoSyncSampleCount = 0;
+    quint64 videoSampleCountFirstEpoch = 0;
+    quint64 videoSampleFlagsKnownCountFirstEpoch = 0;
+    quint64 videoSyncSampleCountFirstEpoch = 0;
     double maxVideoSyncGapSeconds = 0.0;
 };
 
