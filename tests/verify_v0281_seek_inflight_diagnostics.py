@@ -45,11 +45,13 @@ for prop in (
     "audio-pts", "avsync", "vo-presentation-delay",
 ):
     assert f'"{prop}"' in engine, f"missing MPV diagnostic property: {prop}"
-assert '"video-codec-name"' not in engine
 
-# No MPV option mutation was added by this diagnostic-only update.
+# Check the snapshot specifically; legacy playback-info code still references its older display field.
 snapshot = body(engine, "QJsonObject MpvEngine::syncDiagnosticSnapshot() const {",
                 "QString MpvEngine::playbackInfo(const QString& filePath) const {")
+assert '"video-codec-name"' not in snapshot
+
+# No MPV option mutation was added by this diagnostic-only update.
 assert "setProperty_(" not in snapshot
 
 print("SYPLAYER_V0281_SEEK_INFLIGHT_DIAGNOSTICS=PASS")
