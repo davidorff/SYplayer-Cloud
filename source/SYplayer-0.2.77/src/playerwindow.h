@@ -169,6 +169,10 @@ private:
     bool playbackPreparationCacheValidation_ = false;
     QElapsedTimer playbackPreparationRequestClock_;
     QElapsedTimer mpvLoadCommandClock_;
+    QElapsedTimer seekCommitDiagnosticClock_;
+    double seekCommitDiagnosticTarget_ = -1.0;
+    int seekPreviewMoveCount_ = 0;
+    bool seekCommitDiagnosticPending_ = false;
     bool lastNavigationWasNext_ = true;
     bool firstPlaybackRestartLogged_ = false;
     QString webmDurationProbePath_;
