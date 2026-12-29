@@ -74,6 +74,39 @@ def patch_game_music_emu_recipe(toolchain_root: Path) -> None:
     print(f"GAME_MUSIC_EMU_SOURCE=PASS REPOSITORY={GME_REPOSITORY} COMMIT={GME_COMMIT}")
 
 
+def patch_ffmpeg_cleanup(toolchain_root: Path) -> None:
+    recipe = toolchain_root / "cmake" / "custom_steps.cmake"
+    if not recipe.is_file():
+        raise RuntimeError(f"Expected upstream cleanup helper is missing: {recipe}")
+
+    content = recipe.read_text(encoding="utf-8")
+    old = '''        set(COMMAND_FORCE_UPDATE COMMAND bash -c "git -C <SOURCE_DIR> am --abort 2> /dev/null || true"
+                                 COMMAND ${stamp_dir}/reset_head.sh
+                                 COMMAND bash -c "git -C <SOURCE_DIR> restore .")'''
+    new = '''        if("${_name}" STREQUAL "ffmpeg")
+            # FFmpeg is checked out at a pinned detached commit and patched in-place.
+            # Do not reset it to @{u} or clean its generated patch files after install.
+            set(remove_cmd "find <BINARY_DIR> -mindepth 1 -delete")
+            set(COMMAND_FORCE_UPDATE "")
+        else()
+            set(COMMAND_FORCE_UPDATE COMMAND bash -c "git -C <SOURCE_DIR> am --abort 2> /dev/null || true"
+                                     COMMAND ${stamp_dir}/reset_head.sh
+                                     COMMAND bash -c "git -C <SOURCE_DIR> restore .")
+        endif()'''
+
+    if old in content:
+        if content.count(old) != 1:
+            raise RuntimeError("Expected exactly one upstream cleanup command block")
+        content = content.replace(old, new, 1)
+        recipe.write_text(content, encoding="utf-8", newline="\n")
+    elif content.count(new) == 1:
+        pass
+    else:
+        raise RuntimeError("FFmpeg cleanup block did not match the known upstream recipe")
+
+    print("FFMPEG_PINNED_SOURCE_CLEANUP=PASS")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--build-script", required=True, type=Path)
@@ -83,6 +116,7 @@ def main() -> None:
     p = args.build_script.resolve()
     toolchain_root = args.toolchain_root.resolve()
     patch_game_music_emu_recipe(toolchain_root)
+    patch_ffmpeg_cleanup(toolchain_root)
 
     text = p.read_text(encoding="utf-8")
     download_anchor = "    ninja -C $buildroot/build$bit update\n"
